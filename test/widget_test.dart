@@ -22,12 +22,20 @@ import 'package:expense_tracker/screens/splitwise/splitwise_home_screen.dart';
 import 'package:expense_tracker/screens/splitwise/splitwise_history_screen.dart';
 import 'package:expense_tracker/screens/splitwise/splitwise_group_screen.dart';
 import 'package:expense_tracker/services/splitwise_service.dart';
+import 'package:expense_tracker/services/sms_parser.dart';
+import 'package:expense_tracker/services/sms_service.dart';
+import 'package:expense_tracker/services/suggestion_service.dart';
+import 'package:expense_tracker/screens/groups/archived_groups_screen.dart';
+import 'package:expense_tracker/screens/sms/unsettled_sms_screen.dart';
+import 'package:expense_tracker/screens/expense/add_transaction_screen.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     UdhaarService.instance.clearMockData();
     SplitwiseService.instance.clearMockData();
+    SmsService.instance.clearMockData();
+    SuggestionService.instance.clearMockData();
   });
   testWidgets('Khaata app loads phone sign-in screen initially with Google sign-in option', (WidgetTester tester) async {
     // Ensure clean logged-out state
@@ -754,7 +762,12 @@ void main() {
     await tester.tap(find.text('Add'));
     await tester.pumpAndSettle();
 
-    // Verify person is stored vertically with initial amount ₹0 in black between - and + signs
+    // Zero-balance contacts automatically move to Archived Udhaar
+    expect(find.text('All Udhaar balances are ₹0'), findsOneWidget);
+    await tester.tap(find.text('View Archived (1)'));
+    await tester.pumpAndSettle();
+
+    // Verify person is in Archived Udhaar with ₹0 in black between - and + signs
     expect(find.text('Rahul Sharma'), findsOneWidget);
     expect(find.text('₹0'), findsOneWidget);
     expect(find.byIcon(Icons.remove), findsOneWidget);
@@ -767,12 +780,12 @@ void main() {
     await AuthService.instance.logOut();
   });
 
-  testWidgets('Udhaar: + and - transactions update amount left between signs with color rules and name opens transaction history', (WidgetTester tester) async {
+  testWidgets('Udhaar: + and - transactions update amount left between signs with color rules, zero archives, and name opens transaction history', (WidgetTester tester) async {
     await AuthService.instance.logOut();
     await AuthService.instance.sendOtp(rawPhoneNumber: '9444433333', onCodeSent: (_) {}, onError: (_) {});
     final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'Lender');
 
-    // Pre-create person in Udhaar
+    // Pre-create person in Udhaar (starts at ₹0 -> Archived)
     final person = await UdhaarService.instance.addPerson(userId: user.id, name: 'Aman Verma');
     expect(person.name, 'Aman Verma');
 
@@ -780,14 +793,17 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Open Udhaar Screen
+    // Open Udhaar Screen -> open Archived to add first entry
     await tester.tap(find.byTooltip('Udhaar'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('View Archived (1)'));
     await tester.pumpAndSettle();
 
     expect(find.text('Aman Verma'), findsOneWidget);
     expect(find.text('₹0'), findsOneWidget);
 
-    // Click [+] on the front screen for Aman Verma
+    // Click [+] on Aman Verma -> becomes ₹500 and moves back to active UdhaarScreen
     await tester.tap(find.byIcon(Icons.add).first);
     await tester.pumpAndSettle();
 
@@ -803,6 +819,10 @@ void main() {
 
     // Click Record Given Debt button in modal
     await tester.tap(find.text('Record Given Debt'));
+    await tester.pumpAndSettle();
+
+    // Return to active UdhaarScreen
+    await tester.pageBack();
     await tester.pumpAndSettle();
 
     // Verify front screen now shows amount left: ₹500 in green
@@ -915,8 +935,10 @@ void main() {
     await AuthService.instance.sendOtp(rawPhoneNumber: '9333322222', onCodeSent: (_) {}, onError: (_) {});
     final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'NoRearrangeTester');
 
-    await UdhaarService.instance.addPerson(userId: user.id, name: 'Contact 1');
-    await UdhaarService.instance.addPerson(userId: user.id, name: 'Contact 2');
+    final p1 = await UdhaarService.instance.addPerson(userId: user.id, name: 'Contact 1');
+    final p2 = await UdhaarService.instance.addPerson(userId: user.id, name: 'Contact 2');
+    await UdhaarService.instance.addTransaction(userId: user.id, personId: p1.id, type: '+', amount: 100, note: '', date: DateTime.now());
+    await UdhaarService.instance.addTransaction(userId: user.id, personId: p2.id, type: '+', amount: 200, note: '', date: DateTime.now());
 
     await tester.pumpWidget(const ExpenseTrackerApp());
     await tester.pump();
@@ -961,19 +983,67 @@ void main() {
     await tester.tap(find.byTooltip('Udhaar'));
     await tester.pumpAndSettle();
 
-    // Verify ordering is based on mod of amount descending:
+    // Verify ordering of active non-zero contacts by mod of amount descending;
+    // zero-balance Deepak is automatically archived
     // 1st: Rubal (700)
     // 2nd: Chetan (450)
     // 3rd: Aman (100)
-    // 4th: Deepak (0)
     final rubalPos = tester.getTopLeft(find.text('Rubal')).dy;
     final chetanPos = tester.getTopLeft(find.text('Chetan')).dy;
     final amanPos = tester.getTopLeft(find.text('Aman')).dy;
-    final deepakPos = tester.getTopLeft(find.text('Deepak')).dy;
 
     expect(rubalPos, lessThan(chetanPos));
     expect(chetanPos, lessThan(amanPos));
-    expect(amanPos, lessThan(deepakPos));
+    expect(find.text('Deepak'), findsNothing);
+
+    // Deepak is in Archived Udhaar
+    await tester.tap(find.byTooltip('Archived Udhaar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Deepak'), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Udhaar person automatically moves to Archived when settled to ₹0', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    await AuthService.instance.sendOtp(rawPhoneNumber: '9555577777', onCodeSent: (_) {}, onError: (_) {});
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'ZeroArchiveTester');
+
+    final rubal = await UdhaarService.instance.addPerson(userId: user.id, name: 'Rubal');
+    await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: rubal.id,
+      type: '+',
+      amount: 400,
+      note: 'Lunch',
+      date: DateTime.now(),
+    );
+
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.byTooltip('Udhaar'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rubal'), findsOneWidget);
+    expect(find.text('₹400'), findsOneWidget);
+
+    // Record -400 so balance becomes 0
+    await tester.tap(find.byIcon(Icons.remove).first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), '400');
+    await tester.tap(find.text('Record Received / Taken'));
+    await tester.pumpAndSettle();
+
+    // Rubal moved out of front screen into Archived
+    expect(find.text('Rubal'), findsNothing);
+    expect(find.text('All Udhaar balances are ₹0'), findsOneWidget);
+
+    await tester.tap(find.text('View Archived (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rubal'), findsOneWidget);
+    expect(find.text('₹0'), findsOneWidget);
 
     await AuthService.instance.logOut();
   });
@@ -1164,6 +1234,394 @@ void main() {
     expect(find.byType(SplitwiseHistoryScreen), findsOneWidget);
     expect(find.text('Goa Party'), findsOneWidget);
     expect(find.text('COMPLETED'), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  test('SmsTransactionParser parses debit and credit bank SMS while ignoring OTPs and promos', () {
+    final debit = SmsTransactionParser.parse(
+      sender: 'HDFCBK',
+      body: 'Rs. 1,250.50 debited from A/c XX1234 on 28-11-26 to VPA swiggy@okicici (UPI Ref 123456). Avl Bal Rs. 15,000.00',
+    );
+    expect(debit, isNotNull);
+    expect(debit!.type, 'debit');
+    expect(debit.amount, 1250.50);
+    expect(debit.accountHint, 'XX1234');
+    expect(debit.merchantOrParty.toLowerCase(), contains('swiggy'));
+
+    final debitCreditedTo = SmsTransactionParser.parse(
+      sender: 'SBIINB',
+      body: 'Your A/c XX9876 is debited for Rs.500.00 on 28-11-26 and credited to Aman Verma',
+    );
+    expect(debitCreditedTo, isNotNull);
+    expect(debitCreditedTo!.type, 'debit');
+    expect(debitCreditedTo.amount, 500.0);
+
+    final credit = SmsTransactionParser.parse(
+      sender: 'ICICIB',
+      body: 'INR 750.00 credited to your A/c XX4321 on 28-11-26 from Rahul via UPI.',
+    );
+    expect(credit, isNotNull);
+    expect(credit!.type, 'credit');
+    expect(credit.amount, 750.0);
+    expect(credit.merchantOrParty, 'Rahul');
+
+    final otp = SmsTransactionParser.parse(
+      sender: 'HDFCBK',
+      body: '482910 is your OTP for Rs. 500.00 transaction on HDFC Bank Card. Do not share.',
+    );
+    expect(otp, isNull);
+
+    final failed = SmsTransactionParser.parse(
+      sender: 'ICICIB',
+      body: 'Transaction of Rs. 999.00 on A/c XX1234 failed due to insufficient balance.',
+    );
+    expect(failed, isNull);
+  });
+
+  testWidgets('Group entry shows spend only initially, and after editing received back shows spend, received, and adds net to total', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'Tester');
+
+    final group = await GroupService.instance.createGroup(
+      name: 'Flat Room',
+      userId: AuthService.instance.currentUser!.id,
+    );
+    final month = await ExpenseService.instance.getOrCreateActiveMonth(group.id);
+    await ExpenseService.instance.addTransaction(
+      groupId: group.id,
+      monthId: month.id,
+      name: 'Dinner',
+      amount: 1000.0,
+      type: 'expense',
+      date: DateTime.now(),
+      createdBy: AuthService.instance.currentUser!.id,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ExpenseHomeScreen(group: group),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Initially no received entry -> should NOT show Spend: or Received:
+    expect(find.text('Dinner'), findsOneWidget);
+    expect(find.text('+₹1,000'), findsOneWidget);
+    expect(find.textContaining('Spend:'), findsNothing);
+    expect(find.textContaining('Received:'), findsNothing);
+    expect(find.text('₹1000'), findsOneWidget); // Top monthly total
+
+    // Tap entry to edit received back with multiple named persons
+    await tester.tap(find.text('Dinner'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Money Received Back'), findsOneWidget);
+    expect(find.text('Received From'), findsOneWidget);
+    expect(find.text('Amount (₹)'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('received_name_input_0')), 'Rahul');
+    await tester.enterText(find.byKey(const Key('received_amount_input')), '300');
+
+    // Add a second person row
+    await tester.tap(find.byKey(const Key('add_received_row_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('received_name_input_1')), 'Aman');
+    await tester.enterText(find.byKey(const Key('received_amount_input_1')), '150');
+
+    await tester.tap(find.byKey(const Key('save_received_btn')));
+    await tester.pumpAndSettle();
+
+    // Now front shows Spend, Received (300 + 150 = 450), From names, and Net (+₹550) and top total is ₹550
+    expect(find.text('Spend: ₹1,000'), findsOneWidget);
+    expect(find.text('Received: ₹450'), findsOneWidget);
+    expect(find.text('From: Rahul, Aman'), findsOneWidget);
+    expect(find.text('+₹550'), findsOneWidget);
+    expect(find.text('₹550'), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Empty group list shows ₹0 even if stored month total was stale non-zero', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'ZeroTester');
+
+    final group = await GroupService.instance.createGroup(
+      name: 'Junk Food',
+      userId: AuthService.instance.currentUser!.id,
+    );
+    final month = await ExpenseService.instance.getOrCreateActiveMonth(group.id);
+    // Simulate stale non-zero total (e.g. ₹1) while transactions list is empty
+    await ExpenseService.instance.syncMonthTotal(
+      groupId: group.id,
+      monthId: month.id,
+      total: 1.0,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ExpenseHomeScreen(group: group),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No transactions yet'), findsOneWidget);
+    expect(find.text('₹0'), findsOneWidget);
+    expect(find.text('₹1'), findsNothing);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Unsettled SMS entries appear on GroupsScreen and can be settled to Group or Udhaar or declined', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'SmsUser');
+
+    final group = await GroupService.instance.createGroup(
+      name: 'Home Tracker',
+      userId: user.id,
+    );
+
+    // Ingest two bank SMS messages (one debit, one credit)
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await SmsService.instance.ingestRawSms(
+      userId: user.id,
+      sender: 'HDFCBK',
+      body: 'Rs. 450 debited from A/c XX1234 to Zomato',
+      timestampMs: nowMs,
+    );
+    await SmsService.instance.ingestRawSms(
+      userId: user.id,
+      sender: 'SBIINB',
+      body: 'Rs. 200 credited to your A/c XX5678 from Rahul',
+      timestampMs: nowMs + 60000,
+    );
+
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Unsettled banner appears on GroupsScreen
+    expect(find.text('2 Unsettled Messages'), findsOneWidget);
+
+    // Open UnsettledSmsScreen
+    await tester.tap(find.text('2 Unsettled Messages'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(UnsettledSmsScreen), findsOneWidget);
+    expect(find.text('Zomato'), findsOneWidget);
+    expect(find.text('Rahul'), findsOneWidget);
+
+    // Decline the Rahul entry (first item since newer timestamp)
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Decline').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rahul'), findsNothing);
+    expect(find.text('Zomato'), findsOneWidget);
+
+    // Settle Zomato into Home Tracker group
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Add to App').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add Entry to App'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirm_settle_sms_btn')));
+    await tester.pumpAndSettle();
+
+    // Unsettled list is now empty
+    expect(find.text('No unsettled alerts'), findsOneWidget);
+
+    // Verify Zomato was added to Home Tracker's active month
+    final activeMonth = await ExpenseService.instance.getOrCreateActiveMonth(group.id);
+    final txs = await ExpenseService.instance.getTransactionsOnce(group.id, activeMonth.id);
+    expect(txs.any((t) => t.name == 'Zomato' && t.amount == 450.0), true);
+
+    await AuthService.instance.logOut();
+  });
+
+  test('SMS and Mail deduplication avoids double entries across unsettled and handled alerts', () async {
+    const uid = 'dedup_user_1';
+    final baseMs = DateTime(2026, 11, 28, 14, 0).millisecondsSinceEpoch;
+
+    // 1. SMS debit arrives
+    final addedSms = await SmsService.instance.ingestRawMessage(
+      userId: uid,
+      source: 'sms',
+      sender: 'HDFCBK',
+      body: 'Rs. 450.00 debited from A/c XX1234 to VPA swiggy@okicici (UPI Ref 433210987654).',
+      timestampMs: baseMs,
+      externalId: 'sms_1',
+    );
+    expect(addedSms, true);
+
+    // 2. Matching Gmail alert arrives 2 mins later -> MUST be skipped as duplicate
+    final addedMailDup = await SmsService.instance.ingestRawMessage(
+      userId: uid,
+      source: 'email',
+      sender: 'HDFC Bank Alerts <alerts@hdfcbank.net>',
+      body: 'Dear Customer, INR 450.00 has been debited from account **1234 to swiggy@okicici. UPI Ref No 433210987654.',
+      timestampMs: baseMs + 120000,
+      externalId: 'gmail_msg_1',
+    );
+    expect(addedMailDup, false);
+    expect(SmsService.instance.getCachedUnsettled(uid).length, 1);
+
+    // 3. Different merchant & ref via Email -> MUST be added as unique
+    final addedMailUnique = await SmsService.instance.ingestRawMessage(
+      userId: uid,
+      source: 'email',
+      sender: 'ICICI Bank <alerts@icicibank.com>',
+      body: 'INR 450.00 spent on Card XX9999 at Uber India Ref 998877665544.',
+      timestampMs: baseMs + 180000,
+      externalId: 'gmail_msg_2',
+    );
+    expect(addedMailUnique, true);
+    expect(SmsService.instance.getCachedUnsettled(uid).length, 2);
+
+    // 4. Decline the Swiggy SMS, then re-receive matching Email without ref ID -> still deduplicated
+    final swiggyId = SmsService.instance
+        .getCachedUnsettled(uid)
+        .firstWhere((e) => e.merchantOrParty.toLowerCase().contains('swiggy'))
+        .id;
+    await SmsService.instance.declineEntry(userId: uid, entryId: swiggyId);
+
+    final addedMailAfterDecline = await SmsService.instance.ingestRawMessage(
+      userId: uid,
+      source: 'email',
+      sender: 'HDFC Alerts <alerts@hdfcbank.net>',
+      body: 'Rs. 450.00 debited from A/c XX1234 at Swiggy.',
+      timestampMs: baseMs + 300000,
+      externalId: 'gmail_msg_3',
+    );
+    expect(addedMailAfterDecline, false);
+    expect(SmsService.instance.getCachedUnsettled(uid).length, 1);
+  });
+
+  testWidgets('GroupsScreen allows renaming and archiving front groups, and restoring from ArchivedGroupsScreen', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    await AuthService.instance.sendOtp(rawPhoneNumber: '9333322222', onCodeSent: (_) {}, onError: (_) {});
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'Owner');
+
+    await GroupService.instance.createGroup(name: 'Gym', userId: user.id, maxMembers: 1);
+
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Gym'), findsOneWidget);
+
+    // Open Group Options menu and rename
+    await tester.tap(find.byTooltip('Group Options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename Group'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'Fitness Club');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fitness Club'), findsOneWidget);
+    expect(find.text('Gym'), findsNothing);
+
+    // Open Group Options menu and archive
+    await tester.tap(find.byTooltip('Group Options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archive Group'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Archive'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('All groups are archived'), findsOneWidget);
+
+    // Open ArchivedGroupsScreen and restore
+    await tester.tap(find.byTooltip('Archived Groups'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ArchivedGroupsScreen), findsOneWidget);
+    expect(find.text('Fitness Club'), findsOneWidget);
+
+    await tester.tap(find.text('Restore to Front'));
+    await tester.pumpAndSettle();
+
+    // Navigate back to GroupsScreen and verify Fitness Club is back on front
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fitness Club'), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Declining an unsettled entry clears its SnackBar when navigating back to GroupsScreen', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'BackUser');
+    await GroupService.instance.createGroup(name: 'Food', userId: user.id, maxMembers: 1);
+
+    await SmsService.instance.ingestRawSms(
+      userId: user.id,
+      sender: 'HDFCBK',
+      body: 'Rs. 150 debited from A/c XX1234 to Chai Point',
+      timestampMs: DateTime.now().millisecondsSinceEpoch,
+    );
+
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('1 Unsettled Message'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Decline'));
+    await tester.pump();
+    expect(find.text('Entry declined'), findsOneWidget);
+
+    // Navigate back immediately -> SnackBar must be cleared and not cover bottom buttons
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Entry declined'), findsNothing);
+    expect(find.text('Create Group'), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('SuggestionService learns names and descriptions from previous transactions and autofills in UI', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'AutoUser');
+    final group = await GroupService.instance.createGroup(name: 'Shared Flat', userId: user.id);
+    final month = await ExpenseService.instance.getOrCreateActiveMonth(group.id);
+
+    // Previous transactions record description and received-from name
+    await ExpenseService.instance.addTransaction(
+      groupId: group.id,
+      monthId: month.id,
+      name: 'Groceries',
+      amount: 600,
+      receivedEntries: [
+        ReceivedEntry(id: 'r1', fromName: 'Priya', amount: 300, date: DateTime.now()),
+      ],
+      type: 'expense',
+      date: DateTime.now(),
+      createdBy: user.id,
+    );
+
+    expect(SuggestionService.instance.getDescriptionSuggestions('gro'), ['Groceries']);
+    expect(SuggestionService.instance.getNameSuggestions('pri'), ['Priya']);
+
+    // Open AddTransactionScreen -> Transaction Name field is autofocused and shows 'Groceries' chip
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AddTransactionScreen(groupId: group.id, monthId: month.id),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ActionChip, 'Groceries'), findsOneWidget);
+
+    // Tap the suggestion chip to autofill Transaction Name
+    await tester.tap(find.widgetWithText(ActionChip, 'Groceries'));
+    await tester.pumpAndSettle();
+
+    final nameField = tester.widget<TextFormField>(find.byType(TextFormField).first);
+    expect(nameField.controller?.text, 'Groceries');
 
     await AuthService.instance.logOut();
   });

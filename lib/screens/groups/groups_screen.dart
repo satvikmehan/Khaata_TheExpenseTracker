@@ -1,13 +1,19 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/group_model.dart';
+import '../../models/unsettled_sms_model.dart';
 import '../../models/user_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/email_service.dart';
 import '../../services/group_service.dart';
+import '../../services/sms_service.dart';
 import '../../widgets/empty_state.dart';
 import '../expense/expense_home_screen.dart';
+import 'archived_groups_screen.dart';
 import 'create_group_screen.dart';
 import 'join_group_screen.dart';
+import '../sms/unsettled_sms_screen.dart';
 import '../udhaar/udhaar_screen.dart';
 import '../splitwise/splitwise_home_screen.dart';
 
@@ -21,17 +27,57 @@ class GroupsScreen extends StatefulWidget {
   State<GroupsScreen> createState() => _GroupsScreenState();
 }
 
-class _GroupsScreenState extends State<GroupsScreen> {
+class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver {
   List<GroupModel>? _localGroups;
   String? _lastFingerprint;
   bool _hasPromptedName = false;
+  String? _syncedSmsUserId;
+  Timer? _bgSyncTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkNewUserName();
+      _syncSmsIfLoggedIn();
     });
+    _bgSyncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      final user = AuthService.instance.currentUser;
+      if (user != null) {
+        SmsService.instance.consumePendingBackgroundSms(user.id);
+        SmsService.instance.scanRecentSms(user.id);
+        EmailService.instance.syncIfConnected(user.id);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _bgSyncTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final user = AuthService.instance.currentUser;
+      if (user != null) {
+        SmsService.instance.consumePendingBackgroundSms(user.id);
+        SmsService.instance.scanRecentSms(user.id);
+        EmailService.instance.syncIfConnected(user.id);
+      }
+    }
+  }
+
+  void _syncSmsIfLoggedIn() {
+    final user = AuthService.instance.currentUser;
+    if (user != null && _syncedSmsUserId != user.id) {
+      _syncedSmsUserId = user.id;
+      SmsService.instance.startListeningAndSync(user.id);
+      EmailService.instance.syncIfConnected(user.id);
+    }
   }
 
   bool _isNewUserWithoutName(UserModel user) {
@@ -156,8 +202,103 @@ class _GroupsScreenState extends State<GroupsScreen> {
 
     if (newName != null && newName.isNotEmpty) {
       await AuthService.instance.updateUserName(newName);
+      messenger.clearSnackBars();
       messenger.showSnackBar(
-        SnackBar(content: Text('Name updated to "$newName"')),
+        SnackBar(
+          content: Text('Name updated to "$newName"'),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showRenameGroupDialog(BuildContext context, GroupModel group) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = TextEditingController(text: group.name);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename Group'),
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(
+              labelText: 'Group Name',
+              hintText: 'Enter group name',
+            ),
+            onSubmitted: (val) => Navigator.pop(ctx, val.trim()),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (newName != null && newName.isNotEmpty) {
+      await GroupService.instance.renameGroup(
+        groupId: group.id,
+        newName: newName,
+      );
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Group renamed to "$newName"'),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmArchiveGroup(
+    BuildContext context,
+    GroupModel group,
+    String userId,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Archive Group?'),
+        content: Text(
+          'Move "${group.name}" to Archived Groups? You can restore it to the front screen anytime.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Archive'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await GroupService.instance.archiveGroup(
+        groupId: group.id,
+        userId: userId,
+      );
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('"${group.name}" archived'),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
     }
   }
@@ -180,6 +321,54 @@ class _GroupsScreenState extends State<GroupsScreen> {
           appBar: AppBar(
             title: const Text('Khaata'),
             actions: [
+              StreamBuilder<List<GroupModel>>(
+                stream: GroupService.instance.streamUserGroups(currentUser.id),
+                initialData: GroupService.instance.getCachedUserGroups(currentUser.id),
+                builder: (context, groupSnap) {
+                  final archivedCount = (groupSnap.data ?? [])
+                      .where((g) => g.isArchivedFor(currentUser.id))
+                      .length;
+                  return IconButton(
+                    tooltip: 'Archived Groups',
+                    icon: Badge(
+                      isLabelVisible: archivedCount > 0,
+                      label: Text('$archivedCount'),
+                      backgroundColor: const Color(0xFF475569),
+                      child: const Icon(Icons.archive_outlined, size: 21),
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const ArchivedGroupsScreen(),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+              StreamBuilder<List<UnsettledSmsModel>>(
+                stream: SmsService.instance.streamUnsettled(currentUser.id),
+                initialData: SmsService.instance.getCachedUnsettled(currentUser.id),
+                builder: (context, smsSnap) {
+                  final count = smsSnap.data?.length ?? 0;
+                  return IconButton(
+                    tooltip: 'Unsettled Messages',
+                    icon: Badge(
+                      isLabelVisible: count > 0,
+                      label: Text('$count'),
+                      backgroundColor: const Color(0xFFDC2626),
+                      child: const Icon(Icons.mark_email_unread_outlined, size: 21),
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const UnsettledSmsScreen(),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
               IconButton(
                 tooltip: 'Splitwise',
                 icon: const Icon(Icons.call_split_rounded, size: 21),
@@ -274,6 +463,73 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 ),
                 const Divider(height: 1),
 
+                // Unsettled SMS Banner (shown when caught debit/credit SMS entries await action)
+                StreamBuilder<List<UnsettledSmsModel>>(
+                  stream: SmsService.instance.streamUnsettled(currentUser.id),
+                  initialData: SmsService.instance.getCachedUnsettled(currentUser.id),
+                  builder: (context, smsSnap) {
+                    final unsettled = smsSnap.data ?? [];
+                    if (unsettled.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    final count = unsettled.length;
+                    return InkWell(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const UnsettledSmsScreen(),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 0.0),
+                        padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(6.0),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.sms_outlined,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 12.0),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$count Unsettled ${count == 1 ? "Message" : "Messages"}',
+                                    style: const TextStyle(
+                                      fontSize: 14.0,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const Text(
+                                    'Tap to add to a Group or Udhaar, or decline',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFFCBD5E1),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              color: Colors.white,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+
             // Groups List
             Expanded(
               child: StreamBuilder<List<GroupModel>>(
@@ -285,11 +541,54 @@ class _GroupsScreenState extends State<GroupsScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
 
-                  final streamGroups = snapshot.data ?? [];
+                  final allGroups = snapshot.data ?? [];
+                  final streamGroups = allGroups
+                      .where((g) => !g.isArchivedFor(currentUser.id))
+                      .toList();
+                  final archivedCount = allGroups.length - streamGroups.length;
 
                   if (streamGroups.isEmpty) {
                     _localGroups = null;
                     _lastFingerprint = null;
+                    if (archivedCount > 0) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32.0),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.archive_outlined, size: 48, color: Colors.grey.shade400),
+                              const SizedBox(height: 14.0),
+                              const Text(
+                                'All groups are archived',
+                                style: TextStyle(
+                                  fontSize: 17.0,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 8.0),
+                              Text(
+                                'You have $archivedCount archived ${archivedCount == 1 ? "group" : "groups"}.',
+                                style: TextStyle(fontSize: 13.0, color: Colors.grey.shade600),
+                              ),
+                              const SizedBox(height: 16.0),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const ArchivedGroupsScreen(),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.unarchive_outlined, size: 18),
+                                label: const Text('View Archived Groups'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
                     return const EmptyState(
                       icon: Icons.group_outlined,
                       title: 'No shared groups yet',
@@ -302,7 +601,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
 
                   // Check if the stream groups changed (added, removed, or properties updated)
                   final currentFingerprint = streamGroups
-                      .map((g) => '${g.id}:${g.name}:${g.members.length}:${g.maxMembers}')
+                      .map((g) => '${g.id}:${g.name}:${g.members.length}:${g.maxMembers}:${g.archivedBy.join(",")}')
                       .join('|');
 
                   if (_localGroups == null || _localGroups!.isEmpty) {
@@ -352,7 +651,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                           delay: const Duration(milliseconds: 1000),
                           child: Padding(
                             padding: const EdgeInsets.only(bottom: 12.0),
-                            child: _buildGroupCard(context, group),
+                            child: _buildGroupCard(context, group, currentUser.id),
                           ),
                         );
                       },
@@ -417,7 +716,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
 );
 }
 
-  Widget _buildGroupCard(BuildContext context, GroupModel group) {
+  Widget _buildGroupCard(BuildContext context, GroupModel group, String userId) {
     return InkWell(
       onTap: () {
         Navigator.of(context).push(
@@ -469,6 +768,45 @@ class _GroupsScreenState extends State<GroupsScreen> {
                     ),
                   ),
                 ),
+                PopupMenuButton<String>(
+                  tooltip: 'Group Options',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    size: 19,
+                    color: Colors.grey.shade600,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'rename') {
+                      _showRenameGroupDialog(context, group);
+                    } else if (value == 'archive') {
+                      _confirmArchiveGroup(context, group, userId);
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'rename',
+                      child: Row(
+                        children: [
+                          Icon(Icons.edit_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Rename Group'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'archive',
+                      child: Row(
+                        children: [
+                          Icon(Icons.archive_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Archive Group'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
             const SizedBox(height: 12.0),
@@ -494,10 +832,13 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 InkWell(
                   onTap: () {
                     Clipboard.setData(ClipboardData(text: group.inviteCode));
-                    ScaffoldMessenger.of(context).showSnackBar(
+                    final messenger = ScaffoldMessenger.of(context);
+                    messenger.clearSnackBars();
+                    messenger.showSnackBar(
                       SnackBar(
                         content: Text('Invite code "${group.inviteCode}" copied!'),
                         duration: const Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating,
                       ),
                     );
                   },

@@ -3,6 +3,8 @@ import 'package:intl/intl.dart';
 import '../../models/transaction_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/expense_service.dart';
+import '../../services/suggestion_service.dart';
+import '../../widgets/suggestion_field_wrapper.dart';
 
 class AddTransactionScreen extends StatefulWidget {
   final String groupId;
@@ -20,10 +22,31 @@ class AddTransactionScreen extends StatefulWidget {
   State<AddTransactionScreen> createState() => _AddTransactionScreenState();
 }
 
+class _AddReceivedRow {
+  final String id;
+  final TextEditingController nameController;
+  final TextEditingController amountController;
+  final DateTime date;
+
+  _AddReceivedRow({
+    required this.id,
+    String initialName = '',
+    String initialAmount = '',
+    required this.date,
+  })  : nameController = TextEditingController(text: initialName),
+        amountController = TextEditingController(text: initialAmount);
+
+  void dispose() {
+    nameController.dispose();
+    amountController.dispose();
+  }
+}
+
 class _AddTransactionScreenState extends State<AddTransactionScreen> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
   late final TextEditingController _amountController;
+  final List<_AddReceivedRow> _receivedRows = [];
 
   late String _type;
   late DateTime _selectedDate;
@@ -32,16 +55,39 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
 
   bool get _isEditing => widget.transaction != null;
 
+  String _formatNum(double val) {
+    if (val <= 0) return '';
+    return val.truncateToDouble() == val ? val.toInt().toString() : val.toString();
+  }
+
   @override
   void initState() {
     super.initState();
     final tx = widget.transaction;
     if (tx != null) {
       _nameController = TextEditingController(text: tx.name);
-      final amtStr = tx.amount.truncateToDouble() == tx.amount
-          ? tx.amount.toInt().toString()
-          : tx.amount.toString();
-      _amountController = TextEditingController(text: amtStr);
+      _amountController = TextEditingController(text: _formatNum(tx.amount));
+      if (tx.receivedEntries.isNotEmpty) {
+        for (final entry in tx.receivedEntries) {
+          _receivedRows.add(
+            _AddReceivedRow(
+              id: entry.id,
+              initialName: entry.fromName,
+              initialAmount: _formatNum(entry.amount),
+              date: entry.date,
+            ),
+          );
+        }
+      } else if (tx.effectiveReceivedAmount > 0) {
+        _receivedRows.add(
+          _AddReceivedRow(
+            id: 'rec_legacy',
+            initialName: '',
+            initialAmount: _formatNum(tx.effectiveReceivedAmount),
+            date: tx.date,
+          ),
+        );
+      }
       _type = tx.type;
       _selectedDate = tx.date;
     } else {
@@ -56,6 +102,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   void dispose() {
     _nameController.dispose();
     _amountController.dispose();
+    for (final row in _receivedRows) {
+      row.dispose();
+    }
     super.dispose();
   }
 
@@ -100,6 +149,37 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       return;
     }
 
+    final List<ReceivedEntry> parsedEntries = [];
+    for (final row in _receivedRows) {
+      final fromName = row.nameController.text.trim();
+      final rawAmt = row.amountController.text.trim();
+      if (fromName.isEmpty && rawAmt.isEmpty) continue;
+
+      final amt = rawAmt.isEmpty ? 0.0 : double.tryParse(rawAmt);
+      if (amt == null || amt < 0) {
+        setState(() {
+          _errorMessage = 'Please enter valid received amounts (0 or more)';
+        });
+        return;
+      }
+      if (fromName.isNotEmpty && amt <= 0) {
+        setState(() {
+          _errorMessage = 'Please enter amount received from $fromName';
+        });
+        return;
+      }
+      if (amt > 0) {
+        parsedEntries.add(
+          ReceivedEntry(
+            id: row.id,
+            fromName: fromName,
+            amount: amt,
+            date: row.date,
+          ),
+        );
+      }
+    }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -113,6 +193,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           oldTransaction: widget.transaction!,
           name: _nameController.text.trim(),
           amount: parsedAmount,
+          receivedEntries: parsedEntries,
           type: _type,
           date: _selectedDate,
         );
@@ -122,6 +203,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           monthId: widget.monthId,
           name: _nameController.text.trim(),
           amount: parsedAmount,
+          receivedEntries: parsedEntries,
           type: _type,
           date: _selectedDate,
           createdBy: currentUser.id,
@@ -318,20 +400,24 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       ),
                     ),
                     const SizedBox(height: 6.0),
-                    TextFormField(
+                    SuggestionFieldWrapper(
                       controller: _nameController,
-                      autofocus: !_isEditing,
-                      textCapitalization: TextCapitalization.sentences,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        hintText: 'e.g. Dinner, Groceries, Cab',
+                      suggestionsProvider: SuggestionService.instance.getDescriptionSuggestions,
+                      child: TextFormField(
+                        controller: _nameController,
+                        autofocus: !_isEditing,
+                        textCapitalization: TextCapitalization.sentences,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          hintText: 'e.g. Dinner, Groceries, Cab',
+                        ),
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Please enter a transaction name';
+                          }
+                          return null;
+                        },
                       ),
-                      validator: (value) {
-                        if (value == null || value.trim().isEmpty) {
-                          return 'Please enter a transaction name';
-                        }
-                        return null;
-                      },
                     ),
                     const SizedBox(height: 20.0),
 
@@ -383,6 +469,112 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       },
                     ),
                     const SizedBox(height: 20.0),
+
+                    // Received Back (Multiple Named Entries, Optional)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Money Received Back (Optional)',
+                            style: TextStyle(
+                              fontSize: 13.0,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.grey.shade800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8.0),
+                        TextButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              _receivedRows.add(
+                                _AddReceivedRow(
+                                  id: 'rec_${DateTime.now().microsecondsSinceEpoch}_${_receivedRows.length}',
+                                  date: DateTime.now(),
+                                ),
+                              );
+                            });
+                          },
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('Add Person'),
+                        ),
+                      ],
+                    ),
+                    if (_receivedRows.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6.0),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                'Received From',
+                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                              ),
+                            ),
+                            const SizedBox(width: 8.0),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                'Amount (₹)',
+                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                              ),
+                            ),
+                            const SizedBox(width: 32.0),
+                          ],
+                        ),
+                      ),
+                      ...List.generate(_receivedRows.length, (idx) {
+                        final row = _receivedRows[idx];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8.0),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: SuggestionFieldWrapper(
+                                  controller: row.nameController,
+                                  suggestionsProvider: SuggestionService.instance.getNameSuggestions,
+                                  child: TextFormField(
+                                    controller: row.nameController,
+                                    textCapitalization: TextCapitalization.words,
+                                    decoration: const InputDecoration(
+                                      hintText: 'Name (e.g. Rahul)',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8.0),
+                              Expanded(
+                                flex: 2,
+                                child: TextFormField(
+                                  controller: row.amountController,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  decoration: const InputDecoration(
+                                    prefixText: '₹ ',
+                                    hintText: '0',
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 32.0,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  icon: Icon(Icons.close, size: 18, color: Colors.grey.shade600),
+                                  onPressed: () {
+                                    setState(() {
+                                      final removed = _receivedRows.removeAt(idx);
+                                      removed.dispose();
+                                    });
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                    const SizedBox(height: 16.0),
 
                     // Date Picker Field
                     Text(

@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import '../models/splitwise_model.dart';
+import 'suggestion_service.dart';
 
 class SplitwiseService {
   static final SplitwiseService instance = SplitwiseService._internal();
@@ -64,6 +65,7 @@ class SplitwiseService {
               .toList();
           _sortGroups(list);
           _mockGroupsByUser[userId] = list;
+          SuggestionService.instance.recordNames(list.expand((g) => g.members));
           if (status != null) {
             return list.where((g) => g.status == status).toList();
           }
@@ -109,6 +111,7 @@ class SplitwiseService {
             return b.createdAt.compareTo(a.createdAt);
           });
           _mockExpensesByGroup[groupId] = list;
+          SuggestionService.instance.recordDescriptions(list.map((e) => e.description));
           return list;
         }).handleError((e) {
           debugPrint('Splitwise expenses stream error (using cache): $e');
@@ -146,6 +149,7 @@ class SplitwiseService {
         .where((m) => m.isNotEmpty)
         .toSet()
         .toList();
+    SuggestionService.instance.recordNames(cleanMembers);
 
     final group = SplitwiseGroupModel(
       id: groupId,
@@ -187,6 +191,7 @@ class SplitwiseService {
     required List<String> newMembers,
   }) async {
     final now = DateTime.now();
+    SuggestionService.instance.recordNames(newMembers);
     final currentList = _mockGroupsByUser[userId] ?? [];
     final idx = currentList.indexWhere((g) => g.id == groupId);
     if (idx != -1) {
@@ -391,6 +396,7 @@ class SplitwiseService {
     required DateTime date,
   }) async {
     final now = DateTime.now();
+    SuggestionService.instance.recordDescription(description);
     final randomSuffix = Random().nextInt(900000) + 100000;
     final expId = 'exp_${now.microsecondsSinceEpoch}_$randomSuffix';
 
@@ -474,6 +480,7 @@ class SplitwiseService {
     required DateTime date,
   }) async {
     final now = DateTime.now();
+    SuggestionService.instance.recordDescription(description);
     final expList = _mockExpensesByGroup[groupId] ?? [];
     final idx = expList.indexWhere((e) => e.id == expenseId);
     if (idx == -1) {

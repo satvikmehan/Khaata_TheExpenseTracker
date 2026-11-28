@@ -1,0 +1,122 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
+
+class UnsettledSmsModel {
+  final String id;
+  final String userId;
+  final String source; // 'sms' | 'email'
+  final String sender;
+  final String body;
+  final double amount;
+  final String type; // 'debit' | 'credit'
+  final String merchantOrParty;
+  final String accountHint;
+  final String refId;
+  final DateTime date;
+  final DateTime createdAt;
+
+  const UnsettledSmsModel({
+    required this.id,
+    required this.userId,
+    this.source = 'sms',
+    required this.sender,
+    required this.body,
+    required this.amount,
+    required this.type,
+    required this.merchantOrParty,
+    this.accountHint = '',
+    this.refId = '',
+    required this.date,
+    required this.createdAt,
+  });
+
+  bool get isDebit => type == 'debit';
+  bool get isCredit => type == 'credit';
+  bool get isEmail => source == 'email';
+  bool get isSms => source != 'email';
+
+  String get formattedAmount {
+    final absAmt = amount.abs();
+    final formatter = NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: absAmt.truncateToDouble() == absAmt ? 0 : 2,
+    );
+    return formatter.format(absAmt);
+  }
+
+  String get displayTitle {
+    if (merchantOrParty.trim().isNotEmpty) {
+      return merchantOrParty.trim();
+    }
+    return isDebit ? 'Account Debit' : 'Account Credit';
+  }
+
+  String get formattedDateTime {
+    return DateFormat('d MMM, h:mm a').format(date);
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'userId': userId,
+      'source': source,
+      'sender': sender,
+      'body': body,
+      'amount': amount,
+      'type': type,
+      'merchantOrParty': merchantOrParty,
+      'accountHint': accountHint,
+      'refId': refId,
+      'date': Timestamp.fromDate(date),
+      'createdAt': Timestamp.fromDate(createdAt),
+    };
+  }
+
+  Map<String, dynamic> toJsonMap() {
+    return {
+      'id': id,
+      'userId': userId,
+      'source': source,
+      'sender': sender,
+      'body': body,
+      'amount': amount,
+      'type': type,
+      'merchantOrParty': merchantOrParty,
+      'accountHint': accountHint,
+      'refId': refId,
+      'dateMs': date.millisecondsSinceEpoch,
+      'createdAtMs': createdAt.millisecondsSinceEpoch,
+    };
+  }
+
+  factory UnsettledSmsModel.fromMap(String id, Map<String, dynamic> map) {
+    DateTime parseDate(dynamic val) {
+      if (val is Timestamp) return val.toDate();
+      if (val is int) return DateTime.fromMillisecondsSinceEpoch(val);
+      if (val is String) return DateTime.tryParse(val) ?? DateTime.now();
+      return DateTime.now();
+    }
+
+    final rawAmt = map['amount'];
+    final parsedAmt = rawAmt is num ? rawAmt.toDouble() : 0.0;
+
+    return UnsettledSmsModel(
+      id: id,
+      userId: map['userId'] as String? ?? '',
+      source: map['source'] as String? ?? 'sms',
+      sender: map['sender'] as String? ?? '',
+      body: map['body'] as String? ?? '',
+      amount: parsedAmt,
+      type: map['type'] as String? ?? 'debit',
+      merchantOrParty: map['merchantOrParty'] as String? ?? '',
+      accountHint: map['accountHint'] as String? ?? '',
+      refId: map['refId'] as String? ?? '',
+      date: map.containsKey('dateMs')
+          ? DateTime.fromMillisecondsSinceEpoch((map['dateMs'] as num?)?.toInt() ?? 0)
+          : parseDate(map['date']),
+      createdAt: map.containsKey('createdAtMs')
+          ? DateTime.fromMillisecondsSinceEpoch((map['createdAtMs'] as num?)?.toInt() ?? 0)
+          : parseDate(map['createdAt']),
+    );
+  }
+}

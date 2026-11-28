@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/udhaar_model.dart';
+import 'suggestion_service.dart';
 
 class UdhaarService {
   static final UdhaarService instance = UdhaarService._internal();
@@ -112,6 +113,7 @@ class UdhaarService {
           final order = getCachedUserPersonOrder(userId);
           final sorted = sortPersonsByOrder(list, order);
           _mockPersonsByUser[userId] = sorted;
+          SuggestionService.instance.recordNames(sorted.map((p) => p.name));
           return sorted;
         }).handleError((e) {
           debugPrint('Udhaar persons stream error (using cache): $e');
@@ -152,6 +154,7 @@ class UdhaarService {
             return b.createdAt.compareTo(a.createdAt);
           });
           _mockTxByPerson[personId] = list;
+          SuggestionService.instance.recordDescriptions(list.map((t) => t.note));
           return list;
         }).handleError((e) {
           debugPrint('Udhaar tx stream error (using cache): $e');
@@ -178,6 +181,7 @@ class UdhaarService {
     required String name,
   }) async {
     final now = DateTime.now();
+    SuggestionService.instance.recordName(name);
     final randomSuffix = Random().nextInt(900000) + 100000;
     final personId = 'person_${now.microsecondsSinceEpoch}_$randomSuffix';
 
@@ -267,6 +271,7 @@ class UdhaarService {
     required String newName,
   }) async {
     final now = DateTime.now();
+    SuggestionService.instance.recordName(newName);
     final currentList = _mockPersonsByUser[userId] ?? [];
     final idx = currentList.indexWhere((p) => p.id == personId);
     if (idx != -1) {
@@ -302,6 +307,7 @@ class UdhaarService {
     required DateTime date,
   }) async {
     final now = DateTime.now();
+    SuggestionService.instance.recordDescription(note);
     final randomSuffix = Random().nextInt(900000) + 100000;
     final txId = 'tx_${now.microsecondsSinceEpoch}_$randomSuffix';
 

@@ -3,6 +3,8 @@ import 'package:intl/intl.dart';
 import '../../models/splitwise_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/splitwise_service.dart';
+import '../../services/suggestion_service.dart';
+import '../../widgets/suggestion_field_wrapper.dart';
 
 class SplitwiseGroupScreen extends StatefulWidget {
   final SplitwiseGroupModel group;
@@ -59,24 +61,28 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
+                          child: SuggestionFieldWrapper(
                             controller: nameController,
-                            autofocus: true,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
-                              labelText: 'Person Name',
-                              hintText: 'e.g. Rahul, Priya',
-                              isDense: true,
+                            suggestionsProvider: SuggestionService.instance.getNameSuggestions,
+                            child: TextField(
+                              controller: nameController,
+                              autofocus: true,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: const InputDecoration(
+                                labelText: 'Person Name',
+                                hintText: 'e.g. Rahul, Priya',
+                                isDense: true,
+                              ),
+                              onSubmitted: (val) {
+                                final trimmed = val.trim();
+                                if (trimmed.isNotEmpty && !enteredNames.contains(trimmed)) {
+                                  setDialogState(() {
+                                    enteredNames.add(trimmed);
+                                    nameController.clear();
+                                  });
+                                }
+                              },
                             ),
-                            onSubmitted: (val) {
-                              final trimmed = val.trim();
-                              if (trimmed.isNotEmpty && !enteredNames.contains(trimmed)) {
-                                setDialogState(() {
-                                  enteredNames.add(trimmed);
-                                  nameController.clear();
-                                });
-                              }
-                            },
                           ),
                         ),
                         const SizedBox(width: 8.0),
@@ -269,13 +275,17 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                     const SizedBox(height: 14.0),
 
                     // Description Field
-                    TextField(
+                    SuggestionFieldWrapper(
                       controller: descController,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: InputDecoration(
-                        labelText: 'Description *',
-                        hintText: 'e.g. Dinner, Drinks, Cab, Hotel',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8.0)),
+                      suggestionsProvider: SuggestionService.instance.getDescriptionSuggestions,
+                      child: TextField(
+                        controller: descController,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: InputDecoration(
+                          labelText: 'Description *',
+                          hintText: 'e.g. Dinner, Drinks, Cab, Hotel',
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8.0)),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 16.0),

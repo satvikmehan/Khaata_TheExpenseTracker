@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:intl/intl.dart';
 import '../models/month_model.dart';
 import '../models/transaction_model.dart';
+import 'suggestion_service.dart';
 
 class ExpenseService {
   static final ExpenseService instance = ExpenseService._internal();
@@ -147,14 +148,26 @@ class ExpenseService {
     return _mockMonthStream.stream.map((map) => map[groupId]);
   }
 
+  // Get cached transactions synchronously for initialData
+  List<TransactionModel> getCachedTransactions(String groupId, String monthId) {
+    final key = '${groupId}_$monthId';
+    final list = List<TransactionModel>.from(_mockTransactions[key] ?? []);
+    list.sort((a, b) {
+      final dateComp = b.date.compareTo(a.date);
+      if (dateComp != 0) return dateComp;
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return list;
+  }
+
   // Stream transactions for a specific month
   Stream<List<TransactionModel>> streamTransactions(
     String groupId,
     String monthId,
-  ) {
+  ) async* {
     if (Firebase.apps.isNotEmpty) {
       try {
-        return FirebaseFirestore.instance
+        yield* FirebaseFirestore.instance
             .collection('groups')
             .doc(groupId)
             .collection('months')
@@ -172,14 +185,20 @@ class ExpenseService {
             if (dateComp != 0) return dateComp;
             return b.createdAt.compareTo(a.createdAt);
           });
+          SuggestionService.instance.recordDescriptions(list.map((t) => t.name));
+          SuggestionService.instance.recordNames(
+            list.expand((t) => t.receivedEntries.map((e) => e.fromName)),
+          );
           return list;
         });
+        return;
       } catch (_) {}
     }
 
     final key = '${groupId}_$monthId';
-    return _mockTxStream.stream.map((map) {
-      final list = map[key] ?? [];
+    yield getCachedTransactions(groupId, monthId);
+    yield* _mockTxStream.stream.map((map) {
+      final list = List<TransactionModel>.from(map[key] ?? []);
       list.sort((a, b) {
         final dateComp = b.date.compareTo(a.date);
         if (dateComp != 0) return dateComp;
@@ -189,17 +208,62 @@ class ExpenseService {
     });
   }
 
+  // Fetch transactions once for a specific month
+  Future<List<TransactionModel>> getTransactionsOnce(
+    String groupId,
+    String monthId,
+  ) async {
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('groups')
+            .doc(groupId)
+            .collection('months')
+            .doc(monthId)
+            .collection('transactions')
+            .orderBy('date', descending: true)
+            .get();
+        final list = snapshot.docs
+            .map((doc) => TransactionModel.fromMap(doc.id, doc.data()))
+            .toList();
+        list.sort((a, b) {
+          final dateComp = b.date.compareTo(a.date);
+          if (dateComp != 0) return dateComp;
+          return b.createdAt.compareTo(a.createdAt);
+        });
+        return list;
+      } catch (_) {}
+    }
+
+    final key = '${groupId}_$monthId';
+    final list = List<TransactionModel>.from(_mockTransactions[key] ?? []);
+    list.sort((a, b) {
+      final dateComp = b.date.compareTo(a.date);
+      if (dateComp != 0) return dateComp;
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return list;
+  }
+
   // Add transaction and update monthly total
   Future<void> addTransaction({
     required String groupId,
     required String monthId,
     required String name,
     required double amount,
+    double receivedAmount = 0.0,
+    List<ReceivedEntry> receivedEntries = const [],
     required String type, // 'expense' | 'withdrawal'
     required DateTime date,
     required String createdBy,
   }) async {
     final now = DateTime.now();
+    final cleanEntries = receivedEntries.where((e) => e.amount > 0).toList();
+    SuggestionService.instance.recordDescription(name);
+    SuggestionService.instance.recordNames(cleanEntries.map((e) => e.fromName));
+    final cleanReceived = cleanEntries.isNotEmpty
+        ? cleanEntries.fold(0.0, (s, e) => s + e.amount)
+        : (receivedAmount < 0 ? 0.0 : receivedAmount);
 
     if (Firebase.apps.isNotEmpty) {
       try {
@@ -215,6 +279,8 @@ class ExpenseService {
           id: txRef.id,
           name: name.trim(),
           amount: amount,
+          receivedAmount: cleanReceived,
+          receivedEntries: cleanEntries,
           type: type,
           date: date,
           createdBy: createdBy,
@@ -225,8 +291,7 @@ class ExpenseService {
         await FirebaseFirestore.instance.runTransaction((transaction) async {
           final monthSnap = await transaction.get(monthRef);
           final currentTotal = (monthSnap.data()?['total'] as num?)?.toDouble() ?? 0.0;
-          final diff = type == 'expense' ? amount : -amount;
-          final newTotal = currentTotal + diff;
+          final newTotal = currentTotal + tx.signedAmount;
 
           transaction.set(txRef, tx.toMap());
           transaction.update(monthRef, {'total': newTotal});
@@ -243,6 +308,8 @@ class ExpenseService {
       id: 'tx_${DateTime.now().millisecondsSinceEpoch}',
       name: name.trim(),
       amount: amount,
+      receivedAmount: cleanReceived,
+      receivedEntries: cleanEntries,
       type: type,
       date: date,
       createdBy: createdBy,
@@ -250,25 +317,15 @@ class ExpenseService {
     );
     txList.add(tx);
 
-    // Calculate total: sum of expenses - sum of withdrawals
+    // Calculate total: sum of net expenses - sum of net withdrawals
     double newTotal = 0.0;
     for (final item in txList) {
-      if (item.isExpense) {
-        newTotal += item.amount;
-      } else {
-        newTotal -= item.amount;
-      }
+      newTotal += item.signedAmount;
     }
 
     final currentMonth = _mockActiveMonths[groupId];
-    if (currentMonth != null) {
-      _mockActiveMonths[groupId] = MonthModel(
-        id: currentMonth.id,
-        total: newTotal,
-        status: currentMonth.status,
-        createdAt: currentMonth.createdAt,
-        completedAt: currentMonth.completedAt,
-      );
+    if (currentMonth != null && currentMonth.id == monthId) {
+      _mockActiveMonths[groupId] = currentMonth.copyWith(total: newTotal);
       _mockMonthStream.add(Map.from(_mockActiveMonths));
     }
     _mockTxStream.add(Map.from(_mockTransactions));
@@ -293,8 +350,7 @@ class ExpenseService {
         await FirebaseFirestore.instance.runTransaction((t) async {
           final monthSnap = await t.get(monthRef);
           final currentTotal = (monthSnap.data()?['total'] as num?)?.toDouble() ?? 0.0;
-          final diff = transaction.isExpense ? -transaction.amount : transaction.amount;
-          final newTotal = currentTotal + diff;
+          final newTotal = currentTotal - transaction.signedAmount;
 
           t.delete(txRef);
           t.update(monthRef, {'total': newTotal});
@@ -309,18 +365,12 @@ class ExpenseService {
 
     double newTotal = 0.0;
     for (final item in txList) {
-      newTotal += item.isExpense ? item.amount : -item.amount;
+      newTotal += item.signedAmount;
     }
 
     final currentMonth = _mockActiveMonths[groupId];
     if (currentMonth != null && currentMonth.id == monthId) {
-      _mockActiveMonths[groupId] = MonthModel(
-        id: currentMonth.id,
-        total: newTotal,
-        status: currentMonth.status,
-        createdAt: currentMonth.createdAt,
-        completedAt: currentMonth.completedAt,
-      );
+      _mockActiveMonths[groupId] = currentMonth.copyWith(total: newTotal);
       _mockMonthStream.add(Map.from(_mockActiveMonths));
     } else {
       // Check in completed months
@@ -328,14 +378,7 @@ class ExpenseService {
       if (completedList != null) {
         final idx = completedList.indexWhere((m) => m.id == monthId);
         if (idx != -1) {
-          final oldM = completedList[idx];
-          completedList[idx] = MonthModel(
-            id: oldM.id,
-            total: newTotal,
-            status: oldM.status,
-            createdAt: oldM.createdAt,
-            completedAt: oldM.completedAt,
-          );
+          completedList[idx] = completedList[idx].copyWith(total: newTotal);
         }
       }
     }
@@ -349,11 +392,28 @@ class ExpenseService {
     required TransactionModel oldTransaction,
     required String name,
     required double amount,
+    double? receivedAmount,
+    List<ReceivedEntry>? receivedEntries,
     required String type, // 'expense' | 'withdrawal'
     required DateTime date,
   }) async {
+    final effEntries = (receivedEntries ?? oldTransaction.receivedEntries)
+        .where((e) => e.amount > 0)
+        .toList();
+    SuggestionService.instance.recordDescription(name);
+    SuggestionService.instance.recordNames(effEntries.map((e) => e.fromName));
+    final double effReceived;
+    if (receivedEntries != null) {
+      effReceived = effEntries.fold(0.0, (s, e) => s + e.amount);
+    } else if (receivedAmount != null) {
+      effReceived = receivedAmount < 0 ? 0.0 : receivedAmount;
+    } else {
+      effReceived = oldTransaction.effectiveReceivedAmount;
+    }
+
     final oldSigned = oldTransaction.signedAmount;
-    final newSigned = type == 'expense' ? amount : -amount;
+    final newNet = amount - effReceived;
+    final newSigned = type == 'expense' ? newNet : -newNet;
     final diff = newSigned - oldSigned;
 
     if (Firebase.apps.isNotEmpty) {
@@ -374,6 +434,8 @@ class ExpenseService {
           t.update(txRef, {
             'name': name.trim(),
             'amount': amount,
+            'receivedAmount': effReceived,
+            'receivedEntries': effEntries.map((e) => e.toMap()).toList(),
             'type': type,
             'date': Timestamp.fromDate(date),
           });
@@ -392,6 +454,8 @@ class ExpenseService {
         id: oldTransaction.id,
         name: name.trim(),
         amount: amount,
+        receivedAmount: effReceived,
+        receivedEntries: effEntries,
         type: type,
         date: date,
         createdBy: oldTransaction.createdBy,
@@ -401,36 +465,69 @@ class ExpenseService {
 
     double newTotal = 0.0;
     for (final item in txList) {
-      newTotal += item.isExpense ? item.amount : -item.amount;
+      newTotal += item.signedAmount;
     }
 
     final currentMonth = _mockActiveMonths[groupId];
     if (currentMonth != null && currentMonth.id == monthId) {
-      _mockActiveMonths[groupId] = MonthModel(
-        id: currentMonth.id,
-        total: newTotal,
-        status: currentMonth.status,
-        createdAt: currentMonth.createdAt,
-        completedAt: currentMonth.completedAt,
-      );
+      _mockActiveMonths[groupId] = currentMonth.copyWith(total: newTotal);
       _mockMonthStream.add(Map.from(_mockActiveMonths));
     } else {
       final completedList = _mockCompletedMonths[groupId];
       if (completedList != null) {
         final mIdx = completedList.indexWhere((m) => m.id == monthId);
         if (mIdx != -1) {
-          final oldM = completedList[mIdx];
-          completedList[mIdx] = MonthModel(
-            id: oldM.id,
-            total: newTotal,
-            status: oldM.status,
-            createdAt: oldM.createdAt,
-            completedAt: oldM.completedAt,
-          );
+          completedList[mIdx] = completedList[mIdx].copyWith(total: newTotal);
         }
       }
     }
     _mockTxStream.add(Map.from(_mockTransactions));
+  }
+
+  /// Updates the list of received-back entries (with payer names & amounts) and adjusts net total.
+  Future<void> updateTransactionReceivedEntries({
+    required String groupId,
+    required String monthId,
+    required TransactionModel transaction,
+    required List<ReceivedEntry> receivedEntries,
+  }) {
+    final cleanEntries = receivedEntries.where((e) => e.amount > 0).toList();
+    return updateTransaction(
+      groupId: groupId,
+      monthId: monthId,
+      oldTransaction: transaction,
+      name: transaction.name,
+      amount: transaction.amount,
+      receivedEntries: cleanEntries,
+      type: transaction.type,
+      date: transaction.date,
+    );
+  }
+
+  /// Updates how much money was received back for a specific transaction and adjusts net total.
+  Future<void> updateTransactionReceivedAmount({
+    required String groupId,
+    required String monthId,
+    required TransactionModel transaction,
+    required double receivedAmount,
+  }) {
+    final clean = receivedAmount < 0 ? 0.0 : receivedAmount;
+    final entries = clean > 0
+        ? [
+            ReceivedEntry(
+              id: 'rec_${DateTime.now().microsecondsSinceEpoch}',
+              fromName: '',
+              amount: clean,
+              date: DateTime.now(),
+            ),
+          ]
+        : <ReceivedEntry>[];
+    return updateTransactionReceivedEntries(
+      groupId: groupId,
+      monthId: monthId,
+      transaction: transaction,
+      receivedEntries: entries,
+    );
   }
 
   Future<void> syncMonthTotal({
@@ -782,7 +879,7 @@ class ExpenseService {
 
         double newTotal = 0.0;
         for (final item in targetList) {
-          newTotal += item.isExpense ? item.amount : -item.amount;
+          newTotal += item.signedAmount;
         }
 
         _mockActiveMonths[groupId] = MonthModel(

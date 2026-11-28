@@ -205,23 +205,25 @@ class MonthDetailScreen extends StatelessWidget {
                 group.id,
                 currentMonth.id,
               ),
-              initialData: const [],
+              initialData: ExpenseService.instance.getCachedTransactions(
+                group.id,
+                currentMonth.id,
+              ),
               builder: (context, txSnapshot) {
                 final transactions = txSnapshot.data ?? [];
+                final hasLoadedStream =
+                    txSnapshot.connectionState != ConnectionState.waiting ||
+                        transactions.isNotEmpty;
                 double liveTotal = 0.0;
                 for (final tx in transactions) {
-                  if (tx.isExpense) {
-                    liveTotal += tx.amount;
-                  } else {
-                    liveTotal -= tx.amount;
-                  }
+                  liveTotal += tx.signedAmount;
                 }
 
-                final formattedLiveTotal = transactions.isNotEmpty
+                final formattedLiveTotal = hasLoadedStream
                     ? '₹${liveTotal.toStringAsFixed(liveTotal.truncateToDouble() == liveTotal ? 0 : 2)}'
                     : currentMonth.formattedTotal;
 
-                if (transactions.isNotEmpty && (currentMonth.total - liveTotal).abs() > 0.001) {
+                if (hasLoadedStream && (currentMonth.total - liveTotal).abs() > 0.001) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     ExpenseService.instance.syncMonthTotal(
                       groupId: group.id,
@@ -328,6 +330,14 @@ class MonthDetailScreen extends StatelessWidget {
                               ...txList.map(
                                 (tx) => TransactionTile(
                                   transaction: tx,
+                                  onUpdateReceivedEntries: (entries) {
+                                    ExpenseService.instance.updateTransactionReceivedEntries(
+                                      groupId: group.id,
+                                      monthId: currentMonth.id,
+                                      transaction: tx,
+                                      receivedEntries: entries,
+                                    );
+                                  },
                                   onEdit: () {
                                     Navigator.of(context).push(
                                       MaterialPageRoute(

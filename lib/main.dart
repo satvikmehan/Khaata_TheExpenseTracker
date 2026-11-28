@@ -5,7 +5,10 @@ import 'models/user_model.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/groups/groups_screen.dart';
 import 'services/auth_service.dart';
+import 'services/email_service.dart';
 import 'services/group_service.dart';
+import 'services/sms_service.dart';
+import 'services/suggestion_service.dart';
 import 'services/udhaar_service.dart';
 import 'services/splitwise_service.dart';
 
@@ -27,6 +30,9 @@ Future<void> main() async {
   await GroupService.instance.initialize();
   await UdhaarService.instance.initialize();
   await SplitwiseService.instance.initialize();
+  await SmsService.instance.initialize();
+  await EmailService.instance.initialize();
+  await SuggestionService.instance.initialize();
   runApp(const ExpenseTrackerApp());
 }
 

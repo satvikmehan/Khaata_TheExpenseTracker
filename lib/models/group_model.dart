@@ -7,6 +7,7 @@ class GroupModel {
   final List<String> members;
   final Map<String, String> memberNames;
   final int maxMembers;
+  final List<String> archivedBy;
   final DateTime createdAt;
 
   const GroupModel({
@@ -16,10 +17,13 @@ class GroupModel {
     required this.members,
     this.memberNames = const {},
     this.maxMembers = 2,
+    this.archivedBy = const [],
     required this.createdAt,
   });
 
   bool get isFull => members.length >= maxMembers;
+
+  bool isArchivedFor(String userId) => archivedBy.contains(userId);
 
   Map<String, dynamic> toMap() {
     return {
@@ -28,6 +32,7 @@ class GroupModel {
       'members': members,
       'memberNames': memberNames,
       'maxMembers': maxMembers,
+      'archivedBy': archivedBy,
       'createdAt': Timestamp.fromDate(createdAt),
     };
   }
@@ -57,6 +62,14 @@ class GroupModel {
       });
     }
 
+    final rawArchived = map['archivedBy'];
+    final List<String> archivedByList = [];
+    if (rawArchived is List) {
+      for (final item in rawArchived) {
+        if (item != null) archivedByList.add(item.toString());
+      }
+    }
+
     final maxMem = (map['maxMembers'] as num?)?.toInt() ?? 2;
 
     return GroupModel(
@@ -66,6 +79,7 @@ class GroupModel {
       members: membersList,
       memberNames: memberNamesMap,
       maxMembers: maxMem.clamp(1, 10),
+      archivedBy: archivedByList,
       createdAt: parseDate(map['createdAt']),
     );
   }
@@ -77,6 +91,7 @@ class GroupModel {
     List<String>? members,
     Map<String, String>? memberNames,
     int? maxMembers,
+    List<String>? archivedBy,
     DateTime? createdAt,
   }) {
     return GroupModel(
@@ -86,6 +101,7 @@ class GroupModel {
       members: members ?? this.members,
       memberNames: memberNames ?? this.memberNames,
       maxMembers: maxMembers ?? this.maxMembers,
+      archivedBy: archivedBy ?? this.archivedBy,
       createdAt: createdAt ?? this.createdAt,
     );
   }

@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 import '../../models/cash_transaction_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/cash_service.dart';
+import '../../services/suggestion_service.dart';
+import '../../widgets/suggestion_field_wrapper.dart';
 
 class AddCashDialog extends StatefulWidget {
   final String groupId;
@@ -304,11 +306,15 @@ class _AddCashDialogState extends State<AddCashDialog> {
                     style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
                   ),
                   const SizedBox(height: 6.0),
-                  TextFormField(
+                  SuggestionFieldWrapper(
                     controller: _descriptionController,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      hintText: isDeposit ? 'e.g. ATM Cash, Contribution' : 'e.g. Paid helper, Groceries cash',
+                    suggestionsProvider: SuggestionService.instance.getDescriptionSuggestions,
+                    child: TextFormField(
+                      controller: _descriptionController,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: InputDecoration(
+                        hintText: isDeposit ? 'e.g. ATM Cash, Contribution' : 'e.g. Paid helper, Groceries cash',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 16.0),

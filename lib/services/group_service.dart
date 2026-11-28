@@ -269,6 +269,79 @@ class GroupService {
     return updated;
   }
 
+  // Rename a group on the front screen
+  Future<void> renameGroup({
+    required String groupId,
+    required String newName,
+  }) async {
+    final cleanName = newName.trim();
+    if (cleanName.isEmpty) return;
+
+    final mockIdx = _mockGroups.indexWhere((g) => g.id == groupId);
+    if (mockIdx != -1) {
+      _mockGroups[mockIdx] = _mockGroups[mockIdx].copyWith(name: cleanName);
+      _mockStreamController.add(List.from(_mockGroups));
+    }
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('groups')
+            .doc(groupId)
+            .update({'name': cleanName})
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+  }
+
+  // Archive a group for the current user (moves from front screen to Archived Groups)
+  Future<void> archiveGroup({
+    required String groupId,
+    required String userId,
+  }) async {
+    final mockIdx = _mockGroups.indexWhere((g) => g.id == groupId);
+    if (mockIdx != -1) {
+      final current = _mockGroups[mockIdx];
+      if (!current.archivedBy.contains(userId)) {
+        _mockGroups[mockIdx] = current.copyWith(
+          archivedBy: [...current.archivedBy, userId],
+        );
+        _mockStreamController.add(List.from(_mockGroups));
+      }
+    }
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance.collection('groups').doc(groupId).update({
+          'archivedBy': FieldValue.arrayUnion([userId]),
+        }).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+  }
+
+  // Unarchive / restore a group back to the front screen for the current user
+  Future<void> unarchiveGroup({
+    required String groupId,
+    required String userId,
+  }) async {
+    final mockIdx = _mockGroups.indexWhere((g) => g.id == groupId);
+    if (mockIdx != -1) {
+      final current = _mockGroups[mockIdx];
+      _mockGroups[mockIdx] = current.copyWith(
+        archivedBy: current.archivedBy.where((id) => id != userId).toList(),
+      );
+      _mockStreamController.add(List.from(_mockGroups));
+    }
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance.collection('groups').doc(groupId).update({
+          'archivedBy': FieldValue.arrayRemove([userId]),
+        }).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+  }
+
   // Delete a room/group and its associated records
   Future<void> deleteGroup(String groupId) async {
     if (Firebase.apps.isNotEmpty) {

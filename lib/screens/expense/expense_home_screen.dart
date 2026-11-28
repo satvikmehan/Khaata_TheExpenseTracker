@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../../models/group_model.dart';
 import '../../models/month_model.dart';
 import '../../models/transaction_model.dart';
+import '../../services/auth_service.dart';
 import '../../services/expense_service.dart';
 import '../../services/group_service.dart';
 import '../../widgets/empty_state.dart';
@@ -24,10 +25,12 @@ class ExpenseHomeScreen extends StatefulWidget {
 class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
   MonthModel? _activeMonth;
   bool _isLoadingMonth = true;
+  late String _groupName;
 
   @override
   void initState() {
     super.initState();
+    _groupName = widget.group.name;
     _loadActiveMonth();
     GroupService.instance.syncCurrentUserNameToGroup(widget.group.id);
   }
@@ -217,13 +220,21 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        widget.group.name,
+                        _groupName,
                         style: const TextStyle(
                           fontSize: 20.0,
                           fontWeight: FontWeight.w700,
                           color: Color(0xFF0F172A),
                         ),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Rename Group',
+                      icon: const Icon(Icons.edit_outlined, size: 20, color: Color(0xFF0F172A)),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _showRenameGroupDialog();
+                      },
                     ),
                     IconButton(
                       icon: const Icon(Icons.close, size: 20, color: Colors.grey),
@@ -380,6 +391,45 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                 const SizedBox(height: 24.0),
                 const Divider(),
                 const SizedBox(height: 12.0),
+                // Archive Group Option
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0F172A),
+                      side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+                      padding: const EdgeInsets.symmetric(vertical: 12.0),
+                    ),
+                    icon: const Icon(Icons.archive_outlined, size: 18),
+                    label: const Text(
+                      'ARCHIVE GROUP',
+                      style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.5),
+                    ),
+                    onPressed: () async {
+                      final userId = AuthService.instance.currentUser?.id;
+                      Navigator.pop(ctx);
+                      if (userId != null) {
+                        await GroupService.instance.archiveGroup(
+                          groupId: widget.group.id,
+                          userId: userId,
+                        );
+                        if (mounted) {
+                          final messenger = ScaffoldMessenger.of(context);
+                          messenger.clearSnackBars();
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text('"$_groupName" archived'),
+                              duration: const Duration(seconds: 2),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                          Navigator.of(context).pop();
+                        }
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10.0),
                 // Delete Room Option
                 SizedBox(
                   width: double.infinity,
@@ -409,13 +459,62 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
     );
   }
 
+  Future<void> _showRenameGroupDialog() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = TextEditingController(text: _groupName);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Rename Group'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Group Name',
+            hintText: 'Enter group name',
+          ),
+          onSubmitted: (val) => Navigator.pop(ctx, val.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (newName != null && newName.isNotEmpty && mounted) {
+      await GroupService.instance.renameGroup(
+        groupId: widget.group.id,
+        newName: newName,
+      );
+      if (mounted) {
+        setState(() => _groupName = newName);
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Group renamed to "$newName"'),
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       resizeToAvoidBottomInset: false,
       backgroundColor: Colors.white,
       appBar: AppBar(
-        title: Text(widget.group.name),
+        title: Text(_groupName),
         actions: [
           IconButton(
             tooltip: 'Cash',
@@ -465,24 +564,26 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                     widget.group.id,
                     month.id,
                   ),
-                  initialData: const [],
+                  initialData: ExpenseService.instance.getCachedTransactions(
+                    widget.group.id,
+                    month.id,
+                  ),
                   builder: (context, txSnapshot) {
                     final transactions = txSnapshot.data ?? [];
+                    final hasLoadedStream =
+                        txSnapshot.connectionState != ConnectionState.waiting ||
+                            transactions.isNotEmpty;
                     double liveTotal = 0.0;
                     for (final tx in transactions) {
-                      if (tx.isExpense) {
-                        liveTotal += tx.amount;
-                      } else {
-                        liveTotal -= tx.amount;
-                      }
+                      liveTotal += tx.signedAmount;
                     }
 
-                    final formattedLiveTotal = transactions.isNotEmpty
+                    final formattedLiveTotal = hasLoadedStream
                         ? '₹${liveTotal.toStringAsFixed(liveTotal.truncateToDouble() == liveTotal ? 0 : 2)}'
                         : month.formattedTotal;
 
-                    // Auto-heal month.total if out of sync
-                    if (transactions.isNotEmpty && (month.total - liveTotal).abs() > 0.001) {
+                    // Auto-heal month.total if out of sync (including when list becomes empty -> 0)
+                    if (hasLoadedStream && (month.total - liveTotal).abs() > 0.001) {
                       WidgetsBinding.instance.addPostFrameCallback((_) {
                         ExpenseService.instance.syncMonthTotal(
                           groupId: widget.group.id,
@@ -562,6 +663,14 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                                   ...txList.map(
                                     (tx) => TransactionTile(
                                       transaction: tx,
+                                      onUpdateReceivedEntries: (entries) {
+                                        ExpenseService.instance.updateTransactionReceivedEntries(
+                                          groupId: widget.group.id,
+                                          monthId: month.id,
+                                          transaction: tx,
+                                          receivedEntries: entries,
+                                        );
+                                      },
                                       onEdit: () {
                                         Navigator.of(context).push(
                                           MaterialPageRoute(

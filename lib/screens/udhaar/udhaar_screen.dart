@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../models/udhaar_model.dart';
 import '../../services/auth_service.dart';
+import '../../services/suggestion_service.dart';
 import '../../services/udhaar_service.dart';
+import '../../widgets/suggestion_field_wrapper.dart';
+import 'archived_udhaar_screen.dart';
 import 'udhaar_detail_screen.dart';
 
 class UdhaarScreen extends StatefulWidget {
@@ -37,13 +40,17 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Add Person'),
-        content: TextField(
+        content: SuggestionFieldWrapper(
           controller: nameController,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Person Name *',
-            hintText: 'e.g. Rahul, Aman, Sharma ji',
+          suggestionsProvider: SuggestionService.instance.getNameSuggestions,
+          child: TextField(
+            controller: nameController,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(
+              labelText: 'Person Name *',
+              hintText: 'e.g. Rahul, Aman, Sharma ji',
+            ),
           ),
         ),
         actions: [
@@ -67,10 +74,23 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
     if (name != null && name.isNotEmpty) {
       final currentUser = AuthService.instance.currentUser;
       if (currentUser != null) {
-        await UdhaarService.instance.addPerson(
+        final created = await UdhaarService.instance.addPerson(
           userId: currentUser.id,
           name: name,
         );
+        if (mounted) {
+          final messenger = ScaffoldMessenger.of(context);
+          messenger.clearSnackBars();
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                '${created.name} added to Archived (₹0). Add a + or - entry to make active.',
+              ),
+              duration: const Duration(seconds: 2),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
       }
     }
   }
@@ -155,13 +175,17 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                     const SizedBox(height: 16.0),
 
                     // Note input
-                    TextField(
+                    SuggestionFieldWrapper(
                       controller: noteController,
-                      decoration: InputDecoration(
-                        labelText: 'Note (Reason/Description)',
-                        hintText: isPlus ? 'e.g. Lunch split, Cash given' : 'e.g. Paid via UPI',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8.0),
+                      suggestionsProvider: SuggestionService.instance.getDescriptionSuggestions,
+                      child: TextField(
+                        controller: noteController,
+                        decoration: InputDecoration(
+                          labelText: 'Note (Reason/Description)',
+                          hintText: isPlus ? 'e.g. Lunch split, Cash given' : 'e.g. Paid via UPI',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8.0),
+                          ),
                         ),
                       ),
                     ),
@@ -254,14 +278,21 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                           );
 
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            final delta = type == '+' ? amt : -amt;
+                            final newTotal = person.total + delta;
+                            final messenger = ScaffoldMessenger.of(context);
+                            messenger.clearSnackBars();
+                            messenger.showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  isPlus
-                                      ? 'Recorded ₹$amtText given to ${person.name}'
-                                      : 'Recorded ₹$amtText received/taken from ${person.name}',
+                                  newTotal.abs() < 0.001
+                                      ? '${person.name} settled (₹0) and moved to Archived'
+                                      : (isPlus
+                                          ? 'Recorded ₹$amtText given to ${person.name}'
+                                          : 'Recorded ₹$amtText received/taken from ${person.name}'),
                                 ),
                                 duration: const Duration(seconds: 2),
+                                behavior: SnackBarBehavior.floating,
                               ),
                             );
                           }
@@ -408,6 +439,31 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
       appBar: AppBar(
         title: const Text('Udhaar'),
         actions: [
+          StreamBuilder<List<UdhaarPersonModel>>(
+            stream: UdhaarService.instance.streamPersons(currentUser.id),
+            initialData: UdhaarService.instance.getCachedPersons(currentUser.id),
+            builder: (context, snap) {
+              final archivedCount = (snap.data ?? [])
+                  .where((p) => p.total.abs() < 0.001)
+                  .length;
+              return IconButton(
+                tooltip: 'Archived Udhaar',
+                icon: Badge(
+                  isLabelVisible: archivedCount > 0,
+                  label: Text('$archivedCount'),
+                  backgroundColor: const Color(0xFF475569),
+                  child: const Icon(Icons.archive_outlined, size: 22),
+                ),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ArchivedUdhaarScreen(),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
           IconButton(
             tooltip: 'Add Person',
             icon: const Icon(Icons.person_add_alt_1_outlined, size: 22),
@@ -420,8 +476,66 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
         initialData: UdhaarService.instance.getCachedPersons(currentUser.id),
         builder: (context, snapshot) {
           final streamPersons = snapshot.data ?? [];
+          final activePersons =
+              streamPersons.where((p) => p.total.abs() >= 0.001).toList();
+          final archivedCount = streamPersons.length - activePersons.length;
 
-          if (streamPersons.isEmpty) {
+          if (activePersons.isEmpty) {
+            if (archivedCount > 0) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(32.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 68,
+                        height: 68,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFE2E8F0),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.archive_outlined,
+                          size: 32,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                      const SizedBox(height: 16.0),
+                      const Text(
+                        'All Udhaar balances are ₹0',
+                        style: TextStyle(
+                          fontSize: 17.0,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 8.0),
+                      Text(
+                        'Settled contacts ($archivedCount) are automatically moved to Archived.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13.0,
+                          color: Colors.grey.shade600,
+                        ),
+                      ),
+                      const SizedBox(height: 20.0),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.archive_outlined, size: 18),
+                        label: Text('View Archived ($archivedCount)'),
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const ArchivedUdhaarScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(32.0),
@@ -474,7 +588,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
             );
           }
 
-          final displayPersons = UdhaarService.instance.sortPersonsByOrder(streamPersons);
+          final displayPersons = UdhaarService.instance.sortPersonsByOrder(activePersons);
 
           return ListView.separated(
             padding: const EdgeInsets.all(16.0),

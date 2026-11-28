@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import '../models/cash_transaction_model.dart';
+import 'suggestion_service.dart';
 
 class CashService {
   static final CashService instance = CashService._internal();
@@ -73,6 +74,7 @@ class CashService {
             return b.createdAt.compareTo(a.createdAt);
           });
           _mockCashTransactions[groupId] = list;
+          SuggestionService.instance.recordDescriptions(list.map((t) => t.description));
           return list;
         }).handleError((e) {
           debugPrint('Cash transactions stream error (using cache): $e');
@@ -104,6 +106,7 @@ class CashService {
     required String createdBy,
   }) async {
     final now = DateTime.now();
+    SuggestionService.instance.recordDescription(description);
     final signedDiff = type == 'deposit' ? amount : -amount;
 
     // 1. Optimistic local update
@@ -179,6 +182,7 @@ class CashService {
     required DateTime date,
   }) async {
     final oldSigned = oldTransaction.signedAmount;
+    SuggestionService.instance.recordDescription(description);
     final newSigned = type == 'deposit' ? amount : -amount;
     final diff = newSigned - oldSigned;
 

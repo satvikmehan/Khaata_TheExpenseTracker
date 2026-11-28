@@ -3,6 +3,8 @@ import 'package:intl/intl.dart';
 import '../../models/splitwise_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/splitwise_service.dart';
+import '../../services/suggestion_service.dart';
+import '../../widgets/suggestion_field_wrapper.dart';
 import 'splitwise_group_screen.dart';
 import 'splitwise_history_screen.dart';
 
@@ -141,23 +143,27 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
+                          child: SuggestionFieldWrapper(
                             controller: memberController,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: InputDecoration(
-                              hintText: 'Enter name (e.g. Rahul)',
-                              isDense: true,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8.0)),
+                            suggestionsProvider: SuggestionService.instance.getNameSuggestions,
+                            child: TextField(
+                              controller: memberController,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: InputDecoration(
+                                hintText: 'Enter name (e.g. Rahul)',
+                                isDense: true,
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8.0)),
+                              ),
+                              onSubmitted: (val) {
+                                final trimmed = val.trim();
+                                if (trimmed.isNotEmpty && !members.contains(trimmed)) {
+                                  setModalState(() {
+                                    members.add(trimmed);
+                                    memberController.clear();
+                                  });
+                                }
+                              },
                             ),
-                            onSubmitted: (val) {
-                              final trimmed = val.trim();
-                              if (trimmed.isNotEmpty && !members.contains(trimmed)) {
-                                setModalState(() {
-                                  members.add(trimmed);
-                                  memberController.clear();
-                                });
-                              }
-                            },
                           ),
                         ),
                         const SizedBox(width: 8.0),

@@ -29,24 +29,29 @@ class ExportService {
     buffer.writeln('');
 
     // Column headers
-    buffer.writeln('"Date","Transaction Name","Type","Amount (INR)","Signed Amount (INR)"');
+    buffer.writeln('"Date","Transaction Name","Type","Spend (INR)","Received (INR)","Signed Net (INR)"');
 
     double totalExpenses = 0.0;
     double totalWithdrawals = 0.0;
 
     for (final tx in transactions) {
       if (tx.isExpense) {
-        totalExpenses += tx.amount;
+        totalExpenses += tx.netAmount;
       } else {
-        totalWithdrawals += tx.amount;
+        totalWithdrawals += tx.netAmount;
       }
 
       final dateStr = DateFormat('yyyy-MM-dd').format(tx.date);
       final safeName = tx.name.replaceAll('"', '""');
       final typeStr = tx.isExpense ? 'Expense (+)' : 'Withdrawal (-)';
-      final signedStr = tx.isExpense ? '+${tx.amount.toStringAsFixed(2)}' : '-${tx.amount.toStringAsFixed(2)}';
+      final signedVal = tx.signedAmount;
+      final signedStr = signedVal >= 0
+          ? '+${signedVal.toStringAsFixed(2)}'
+          : signedVal.toStringAsFixed(2);
 
-      buffer.writeln('"$dateStr","$safeName","$typeStr",${tx.amount.toStringAsFixed(2)},"$signedStr"');
+      buffer.writeln(
+        '"$dateStr","$safeName","$typeStr",${tx.amount.toStringAsFixed(2)},${tx.receivedAmount.toStringAsFixed(2)},"$signedStr"',
+      );
     }
 
     buffer.writeln('');
