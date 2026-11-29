@@ -86,11 +86,35 @@ class SmsService {
 
   void clearMockData() {
     _ingestTail = null;
+    _prefs = null;
     _sameTimeDedupEnabled = true;
     _unsettledByUser.clear();
     _processedIdsByUser.clear();
     _recentSignaturesByUser.clear();
     _unsettledStreamController.add({});
+  }
+
+  Future<void> syncPreferencesFromRemote(String userId) async {
+    if (userId.isEmpty || Firebase.apps.isEmpty) return;
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .get()
+          .timeout(const Duration(seconds: 3));
+      final data = doc.data();
+      if (data != null && data['smsSameTimeDedupEnabled'] is bool) {
+        final remoteVal = data['smsSameTimeDedupEnabled'] as bool;
+        _sameTimeDedupEnabled = remoteVal;
+        await _prefs?.setBool(_sameTimeDedupKey, remoteVal);
+      } else if (_prefs?.containsKey(_sameTimeDedupKey) == true) {
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .set({'smsSameTimeDedupEnabled': _sameTimeDedupEnabled}, SetOptions(merge: true));
+      }
+    } catch (_) {}
   }
 
   Future<void> setSameTimeDedupEnabled(bool enabled, {String? userId}) async {
@@ -99,8 +123,19 @@ class SmsService {
       _prefs ??= await SharedPreferences.getInstance();
       await _prefs?.setBool(_sameTimeDedupKey, enabled);
     } catch (_) {}
-    if (enabled && userId != null && userId.isNotEmpty) {
-      await deduplicateStoredEntries(userId);
+
+    final targetUid = (userId != null && userId.isNotEmpty) ? userId : null;
+    if (Firebase.apps.isNotEmpty && targetUid != null) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(targetUid)
+            .set({'smsSameTimeDedupEnabled': enabled}, SetOptions(merge: true));
+      } catch (_) {}
+    }
+
+    if (enabled && targetUid != null) {
+      await deduplicateStoredEntries(targetUid);
     }
   }
 

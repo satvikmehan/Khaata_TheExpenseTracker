@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -36,8 +37,102 @@ class UdhaarService {
     _mockPersonsByUser.clear();
     _mockTxByPerson.clear();
     _mockUserPersonOrders.clear();
+    _prefs = null;
     _personsStreamController.add({});
     _txStreamController.add({});
+  }
+
+  String _personsCacheKey(String userId) => 'udhaar_persons_cache_$userId';
+
+  Map<String, dynamic> _personToJsonMap(UdhaarPersonModel p) => {
+        'id': p.id,
+        'userId': p.userId,
+        'name': p.name,
+        'total': p.total,
+        'createdAt': p.createdAt.millisecondsSinceEpoch,
+        'updatedAt': p.updatedAt.millisecondsSinceEpoch,
+      };
+
+  void _ensurePersonsLoaded(String userId) {
+    if (userId.isEmpty || _mockPersonsByUser.containsKey(userId)) return;
+    final raw = _prefs?.getString(_personsCacheKey(userId));
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final list = decoded
+          .whereType<Map>()
+          .map((m) {
+            final map = Map<String, dynamic>.from(m);
+            return UdhaarPersonModel.fromMap(
+              map['id'] as String? ?? '',
+              map,
+            );
+          })
+          .where((p) => p.id.isNotEmpty)
+          .toList();
+      _mockPersonsByUser[userId] = list;
+      SuggestionService.instance.recordNames(list.map((p) => p.name));
+    } catch (_) {}
+  }
+
+  Future<void> _savePersonsCache(
+    String userId,
+    List<UdhaarPersonModel> list,
+  ) async {
+    if (userId.isEmpty) return;
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      final encoded = jsonEncode(list.map(_personToJsonMap).toList());
+      await _prefs?.setString(_personsCacheKey(userId), encoded);
+    } catch (_) {}
+  }
+
+  Future<List<UdhaarPersonModel>> getPersonsOnce(String userId) async {
+    await initialize();
+    _ensurePersonsLoaded(userId);
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        try {
+          final userDoc = await FirebaseFirestore.instance
+              .collection('users')
+              .doc(userId)
+              .get()
+              .timeout(const Duration(seconds: 3));
+          final data = userDoc.data();
+          final rawOrder = data?['udhaarOrder'];
+          if (rawOrder is List && rawOrder.isNotEmpty) {
+            final ord = rawOrder.map((e) => e.toString()).toList();
+            _mockUserPersonOrders[userId] = ord;
+            await _prefs?.setStringList('user_udhaar_order_$userId', ord);
+          }
+        } catch (_) {}
+
+        final snapshot = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .collection('udhaar_persons')
+            .get()
+            .timeout(const Duration(seconds: 4));
+        final list = snapshot.docs
+            .map((doc) => UdhaarPersonModel.fromMap(doc.id, doc.data()))
+            .toList();
+        final order = getCachedUserPersonOrder(userId);
+        final sorted = sortPersonsByOrder(list, order);
+        _mockPersonsByUser[userId] = sorted;
+        SuggestionService.instance.recordNames(sorted.map((p) => p.name));
+        await _savePersonsCache(userId, sorted);
+        _personsStreamController.add(Map.from(_mockPersonsByUser));
+        return sorted;
+      } catch (e) {
+        debugPrint('Udhaar getPersonsOnce note: $e');
+      }
+    }
+    return getCachedPersons(userId);
+  }
+
+  Future<void> preloadForUser(String userId) async {
+    if (userId.isEmpty) return;
+    await getPersonsOnce(userId);
   }
 
   List<UdhaarPersonModel> sortPersonsByOrder(List<UdhaarPersonModel> persons, [List<String>? order]) {
@@ -90,6 +185,7 @@ class UdhaarService {
   }
 
   List<UdhaarPersonModel> getCachedPersons(String userId) {
+    _ensurePersonsLoaded(userId);
     final list = _mockPersonsByUser[userId] ?? [];
     final order = getCachedUserPersonOrder(userId);
     return sortPersonsByOrder(list, order);
@@ -115,6 +211,7 @@ class UdhaarService {
           final sorted = sortPersonsByOrder(list, order);
           _mockPersonsByUser[userId] = sorted;
           SuggestionService.instance.recordNames(sorted.map((p) => p.name));
+          _savePersonsCache(userId, sorted);
           return sorted;
         }).handleError((e) {
           debugPrint('Udhaar persons stream error (using cache): $e');
@@ -199,6 +296,7 @@ class UdhaarService {
     final currentList = _mockPersonsByUser[userId] ?? [];
     _mockPersonsByUser[userId] = [person, ...currentList];
     _mockTxByPerson[personId] = [];
+    _savePersonsCache(userId, _mockPersonsByUser[userId]!);
 
     // Prepend to order list if custom order exists
     final currentOrder = getCachedUserPersonOrder(userId);
@@ -235,6 +333,7 @@ class UdhaarService {
     final currentList = _mockPersonsByUser[userId] ?? [];
     _mockPersonsByUser[userId] = currentList.where((p) => p.id != personId).toList();
     _mockTxByPerson.remove(personId);
+    _savePersonsCache(userId, _mockPersonsByUser[userId]!);
 
     final currentOrder = getCachedUserPersonOrder(userId);
     if (currentOrder.contains(personId)) {
@@ -353,6 +452,7 @@ class UdhaarService {
         updatedAt: now,
       );
       _mockPersonsByUser[userId] = List.from(personList);
+      _savePersonsCache(userId, _mockPersonsByUser[userId]!);
     }
 
     _txStreamController.add(Map.from(_mockTxByPerson));
@@ -391,6 +491,7 @@ class UdhaarService {
             updatedAt: now,
           );
           _mockPersonsByUser[userId] = List.from(personList);
+          _savePersonsCache(userId, _mockPersonsByUser[userId]!);
         }
 
         _txStreamController.add(Map.from(_mockTxByPerson));
@@ -452,6 +553,7 @@ class UdhaarService {
         updatedAt: now,
       );
       _mockPersonsByUser[userId] = List.from(personList);
+      _savePersonsCache(userId, _mockPersonsByUser[userId]!);
     }
 
     _txStreamController.add(Map.from(_mockTxByPerson));
@@ -528,6 +630,7 @@ class UdhaarService {
         updatedAt: now,
       );
       _mockPersonsByUser[userId] = List.from(personList);
+      _savePersonsCache(userId, _mockPersonsByUser[userId]!);
     }
 
     _txStreamController.add(Map.from(_mockTxByPerson));
@@ -565,6 +668,7 @@ class UdhaarService {
             updatedAt: now,
           );
           _mockPersonsByUser[userId] = List.from(pList);
+          _savePersonsCache(userId, _mockPersonsByUser[userId]!);
         }
 
         _txStreamController.add(Map.from(_mockTxByPerson));

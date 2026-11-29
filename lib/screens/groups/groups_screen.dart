@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../models/group_model.dart';
 import '../../models/unsettled_sms_model.dart';
 import '../../models/user_model.dart';
+import '../../services/app_sync_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/email_service.dart';
 import '../../services/group_service.dart';
@@ -79,6 +80,7 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
     final user = AuthService.instance.currentUser;
     if (user != null && _syncedSmsUserId != user.id) {
       _syncedSmsUserId = user.id;
+      AppSyncService.instance.warmUpForUser(user.id);
       SmsService.instance.startListeningAndSync(user.id);
       EmailService.instance.syncIfConnected(user.id);
     }

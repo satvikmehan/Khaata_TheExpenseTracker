@@ -57,7 +57,7 @@ class _ShareUdhaarStatementSheetState extends State<ShareUdhaarStatementSheet> {
       return;
     }
 
-    final persons = UdhaarService.instance.getCachedPersons(userId);
+    final persons = await UdhaarService.instance.getPersonsOnce(userId);
     final entries = await Future.wait(
       persons.map((p) async {
         final txs = await UdhaarService.instance.getTransactionsOnce(userId, p.id);

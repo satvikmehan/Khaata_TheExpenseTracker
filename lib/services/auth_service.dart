@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user_model.dart';
+import 'app_sync_service.dart';
 
 class AuthService {
   static final AuthService instance = AuthService._internal();
@@ -148,6 +149,7 @@ class AuthService {
       if (_currentUser!.phoneNumber.isNotEmpty) {
         _mockUsersByPhone[_currentUser!.phoneNumber] = _currentUser!;
       }
+      unawaited(AppSyncService.instance.warmUpForUser(_currentUser!.id));
     }
     _userStreamController.add(_currentUser);
   }
@@ -486,6 +488,7 @@ class AuthService {
     _webConfirmationResult = null;
     _pendingPhoneNumber = null;
     _currentUser = null;
+    AppSyncService.instance.resetSession();
     _userStreamController.add(null);
   }
 }

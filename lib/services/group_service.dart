@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -17,12 +18,56 @@ class GroupService {
   // In-memory fallback for local demo/testing
   final List<GroupModel> _mockGroups = [];
   final Map<String, List<String>> _mockUserGroupOrders = {};
+  final Set<String> _loadedCacheUsers = {};
   final StreamController<List<GroupModel>> _mockStreamController =
       StreamController<List<GroupModel>>.broadcast();
 
   Future<void> initialize() async {
     try {
       _prefs = await SharedPreferences.getInstance();
+    } catch (_) {}
+  }
+
+  String _groupsCacheKey(String userId) => 'user_groups_cache_$userId';
+
+  Map<String, dynamic> _groupToJsonMap(GroupModel g) => {
+        'id': g.id,
+        'name': g.name,
+        'inviteCode': g.inviteCode,
+        'members': g.members,
+        'memberNames': g.memberNames,
+        'maxMembers': g.maxMembers,
+        'archivedBy': g.archivedBy,
+        'createdAt': g.createdAt.millisecondsSinceEpoch,
+      };
+
+  void _ensureGroupsLoaded(String userId) {
+    if (userId.isEmpty || _prefs == null || _loadedCacheUsers.contains(userId)) {
+      return;
+    }
+    _loadedCacheUsers.add(userId);
+    final raw = _prefs?.getString(_groupsCacheKey(userId));
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final list = decoded
+          .whereType<Map>()
+          .map((m) {
+            final map = Map<String, dynamic>.from(m);
+            return GroupModel.fromMap(map['id'] as String? ?? '', map);
+          })
+          .where((g) => g.id.isNotEmpty)
+          .toList();
+      _mergeGroupsIntoCache(list);
+    } catch (_) {}
+  }
+
+  Future<void> _saveGroupsCache(String userId, List<GroupModel> groups) async {
+    if (userId.isEmpty) return;
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      final encoded = jsonEncode(groups.map(_groupToJsonMap).toList());
+      await _prefs?.setString(_groupsCacheKey(userId), encoded);
     } catch (_) {}
   }
 
@@ -76,6 +121,7 @@ class GroupService {
   }
 
   List<GroupModel> getCachedUserGroups(String userId) {
+    _ensureGroupsLoaded(userId);
     final userGroups = _mockGroups.where((g) => g.members.contains(userId)).toList();
     final order = getCachedUserGroupOrder(userId);
     return sortGroupsByOrder(userGroups, order);
@@ -93,21 +139,32 @@ class GroupService {
   }
 
   Future<List<GroupModel>> getUserGroupsOnce(String userId) async {
+    await initialize();
+    _ensureGroupsLoaded(userId);
     if (Firebase.apps.isNotEmpty) {
       try {
         final snapshot = await FirebaseFirestore.instance
             .collection('groups')
             .where('members', arrayContains: userId)
-            .get();
+            .get()
+            .timeout(const Duration(seconds: 4));
         final groups = snapshot.docs
             .map((doc) => GroupModel.fromMap(doc.id, doc.data()))
             .toList();
         _mergeGroupsIntoCache(groups);
         final order = getCachedUserGroupOrder(userId);
-        return sortGroupsByOrder(groups, order);
+        final sorted = sortGroupsByOrder(groups, order);
+        await _saveGroupsCache(userId, sorted);
+        _mockStreamController.add(List.from(_mockGroups));
+        return sorted;
       } catch (_) {}
     }
     return getCachedUserGroups(userId);
+  }
+
+  Future<void> preloadForUser(String userId) async {
+    if (userId.isEmpty) return;
+    await getUserGroupsOnce(userId);
   }
 
   Future<void> saveUserGroupOrder(String userId, List<String> groupIds) async {
@@ -133,7 +190,9 @@ class GroupService {
               .toList();
           _mergeGroupsIntoCache(groups);
           final order = getCachedUserGroupOrder(userId);
-          return sortGroupsByOrder(groups, order);
+          final sorted = sortGroupsByOrder(groups, order);
+          _saveGroupsCache(userId, sorted);
+          return sorted;
         });
       } catch (_) {}
     }
@@ -188,6 +247,8 @@ class GroupService {
             .doc(currentMonthKey)
             .set(initialMonth.toMap());
 
+        _mockGroups.insert(0, group);
+        await _saveGroupsCache(userId, getCachedUserGroups(userId));
         return group;
       } catch (_) {
         // Fall back to mock if Firestore is unreachable
@@ -204,8 +265,17 @@ class GroupService {
       createdAt: now,
     );
     _mockGroups.insert(0, mockGroup);
+    await _saveGroupsCache(userId, getCachedUserGroups(userId));
     _mockStreamController.add(List.from(_mockGroups));
     return mockGroup;
+  }
+
+  void clearMockData() {
+    _mockGroups.clear();
+    _mockUserGroupOrders.clear();
+    _loadedCacheUsers.clear();
+    _prefs = null;
+    _mockStreamController.add(const []);
   }
 
   Future<GroupModel> joinGroupByCode({

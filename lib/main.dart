@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'models/user_model.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/groups/groups_screen.dart';
+import 'services/app_sync_service.dart';
 import 'services/auth_service.dart';
 import 'services/email_service.dart';
 import 'services/group_service.dart';
@@ -39,6 +41,10 @@ Future<void> main() async {
   await UpiService.instance.initialize();
   await ThemeService.instance.initialize();
   await TransactionSummaryService.instance.initialize();
+  final startupUser = AuthService.instance.currentUser;
+  if (startupUser != null) {
+    unawaited(AppSyncService.instance.warmUpForUser(startupUser.id));
+  }
   runApp(const ExpenseTrackerApp());
 }
 

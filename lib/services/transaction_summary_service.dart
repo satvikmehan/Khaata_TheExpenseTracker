@@ -92,6 +92,36 @@ class TransactionSummaryService {
     _prefs ??= await SharedPreferences.getInstance();
   }
 
+  Future<void> preloadForUser(String userId) async {
+    if (userId.isEmpty) return;
+    await _ensurePrefs();
+    _ensureUserLoaded(userId);
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .collection('transaction_summary')
+            .orderBy('date', descending: true)
+            .get()
+            .timeout(const Duration(seconds: 4));
+        final remoteList = snapshot.docs
+            .map((doc) => SummaryTransactionModel.fromMap(doc.id, doc.data()))
+            .toList();
+        final existingLocal = _byUser[userId] ?? [];
+        final remoteIds = remoteList.map((e) => e.id).toSet();
+        final localOnly = existingLocal
+            .where((e) => e.id.startsWith('sum_') && !remoteIds.contains(e.id))
+            .toList();
+        final merged = [...remoteList, ...localOnly];
+        _sortTransactions(merged);
+        _byUser[userId] = merged;
+        await _saveLocal(userId);
+        _streamController.add(Map.from(_byUser));
+      } catch (_) {}
+    }
+  }
+
   void clearMockData() {
     _byUser.clear();
     _prefs = null;

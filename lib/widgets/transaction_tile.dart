@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/transaction_model.dart';
+import '../screens/splitwise/splitwise_transfer_sheet.dart';
 import '../services/suggestion_service.dart';
 import '../theme/app_colors.dart';
 import 'suggestion_field_wrapper.dart';
@@ -95,6 +96,43 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
       d.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _transferDraftToUdhaar(_ReceivedDraft row) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final rawAmt = row.amountController.text.trim();
+    final parsedAmt = double.tryParse(rawAmt);
+    if (parsedAmt == null || parsedAmt <= 0) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(content: Text('Enter a valid positive amount first')),
+        );
+      return;
+    }
+
+    final suggestedName = row.nameController.text.trim();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.bgSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14.0)),
+      ),
+      builder: (_) => SplitwiseTransferSheet(
+        initialAmount: parsedAmt,
+        initialNote: widget.transaction.name,
+        suggestedPersonName: suggestedName.isNotEmpty ? suggestedName : null,
+        suggestedTheyOwe: false,
+        allowGroupTransfer: false,
+      ),
+    );
+
+    if (result != null && result.isNotEmpty && mounted) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(result)));
+    }
   }
 
   @override
@@ -253,12 +291,12 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 32.0),
+                            const SizedBox(width: 56.0),
                           ],
                         ),
                       ),
 
-                      // Rows of (Name | Amount)
+                      // Rows of (Name | Amount | Udhaar Transfer | Remove)
                       ...List.generate(_drafts.length, (idx) {
                         final row = _drafts[idx];
                         return Padding(
@@ -311,10 +349,26 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                                 ),
                               ),
                               SizedBox(
-                                width: 32.0,
+                                width: 28.0,
+                                child: IconButton(
+                                  key: Key('transfer_received_to_udhaar_$idx'),
+                                  tooltip: 'Transfer to Udhaar',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  icon: Icon(
+                                    Icons.menu_book_outlined,
+                                    size: 16,
+                                    color: context.textSecondary,
+                                  ),
+                                  onPressed: () => _transferDraftToUdhaar(row),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 28.0,
                                 child: IconButton(
                                   tooltip: 'Remove row',
                                   padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
                                   icon: Icon(
                                     Icons.close_rounded,
                                     size: 18,

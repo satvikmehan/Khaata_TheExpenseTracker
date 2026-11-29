@@ -90,9 +90,15 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
     final cachedPersons = UdhaarService.instance.getCachedPersons(userId);
     if (cachedPersons.isNotEmpty) {
       _selectedPersonId = cachedPersons.first.id;
+    } else if (userId.isNotEmpty) {
+      UdhaarService.instance.getPersonsOnce(userId);
     }
 
     final cachedSplitwise =
+        SplitwiseService.instance.getCachedGroups(userId, status: 'active');
+    if (cachedSplitwise.isEmpty && userId.isNotEmpty) {
+      SplitwiseService.instance.getGroupsOnce(userId, status: 'active');
+    }
         SplitwiseService.instance.getCachedGroups(userId, status: 'active');
     if (cachedSplitwise.isNotEmpty) {
       _initSplitwiseSelection(cachedSplitwise.first);
@@ -694,19 +700,25 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
         Row(
           children: [
             Expanded(
-              child: persons.isEmpty
-                  ? Text(
-                      'No Udhaar contacts yet.',
-                      style: TextStyle(fontSize: 13.0, color: Colors.grey.shade600),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey('sms_udhaar_dd_${currentPersonId ?? 'none'}_${persons.length}'),
+                initialValue: currentPersonId,
+                isExpanded: true,
+                hint: const Text('Select'),
+                disabledHint: const Text('Select'),
+                decoration: const InputDecoration(labelText: 'Select Person'),
+                items: persons
+                    .map(
+                      (p) => DropdownMenuItem(
+                        value: p.id,
+                        child: Text(p.name, overflow: TextOverflow.ellipsis),
+                      ),
                     )
-                  : DropdownButtonFormField<String>(
-                      initialValue: currentPersonId,
-                      decoration: const InputDecoration(labelText: 'Select Person'),
-                      items: persons
-                          .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name)))
-                          .toList(),
-                      onChanged: (val) => setState(() => _selectedPersonId = val),
-                    ),
+                    .toList(),
+                onChanged: persons.isEmpty
+                    ? null
+                    : (val) => setState(() => _selectedPersonId = val),
+              ),
             ),
             const SizedBox(width: 8.0),
             OutlinedButton.icon(

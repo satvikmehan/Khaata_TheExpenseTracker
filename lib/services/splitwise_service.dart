@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/splitwise_model.dart';
 import 'suggestion_service.dart';
 
 class SplitwiseService {
   static final SplitwiseService instance = SplitwiseService._internal();
   SplitwiseService._internal();
+
+  SharedPreferences? _prefs;
 
   // In-memory mock & local cache
   final Map<String, List<SplitwiseGroupModel>> _mockGroupsByUser = {};
@@ -20,17 +24,104 @@ class SplitwiseService {
       StreamController<Map<String, List<SplitwiseExpenseModel>>>.broadcast();
 
   Future<void> initialize() async {
-    // Initializer hook for SplitwiseService
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+    } catch (_) {}
   }
 
   void clearMockData() {
     _mockGroupsByUser.clear();
     _mockExpensesByGroup.clear();
+    _prefs = null;
     _groupsStreamController.add({});
     _expensesStreamController.add({});
   }
 
+  String _groupsCacheKey(String userId) => 'splitwise_groups_cache_$userId';
+
+  Map<String, dynamic> _groupToJsonMap(SplitwiseGroupModel g) => {
+        'id': g.id,
+        'userId': g.userId,
+        'name': g.name,
+        'date': g.date.millisecondsSinceEpoch,
+        'members': g.members,
+        'status': g.status,
+        'totalExpense': g.totalExpense,
+        'createdAt': g.createdAt.millisecondsSinceEpoch,
+        'updatedAt': g.updatedAt.millisecondsSinceEpoch,
+      };
+
+  void _ensureGroupsLoaded(String userId) {
+    if (userId.isEmpty || _mockGroupsByUser.containsKey(userId)) return;
+    final raw = _prefs?.getString(_groupsCacheKey(userId));
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final list = decoded
+          .whereType<Map>()
+          .map((m) {
+            final map = Map<String, dynamic>.from(m);
+            return SplitwiseGroupModel.fromMap(
+              map['id'] as String? ?? '',
+              map,
+            );
+          })
+          .where((g) => g.id.isNotEmpty)
+          .toList();
+      _sortGroups(list);
+      _mockGroupsByUser[userId] = list;
+      SuggestionService.instance.recordNames(list.expand((g) => g.members));
+    } catch (_) {}
+  }
+
+  Future<void> _saveGroupsCache(
+    String userId,
+    List<SplitwiseGroupModel> list,
+  ) async {
+    if (userId.isEmpty) return;
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      final encoded = jsonEncode(list.map(_groupToJsonMap).toList());
+      await _prefs?.setString(_groupsCacheKey(userId), encoded);
+    } catch (_) {}
+  }
+
+  Future<List<SplitwiseGroupModel>> getGroupsOnce(
+    String userId, {
+    String? status,
+  }) async {
+    await initialize();
+    _ensureGroupsLoaded(userId);
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .collection('splitwise_groups')
+            .get()
+            .timeout(const Duration(seconds: 4));
+        final list = snapshot.docs
+            .map((doc) => SplitwiseGroupModel.fromMap(doc.id, doc.data()))
+            .toList();
+        _sortGroups(list);
+        _mockGroupsByUser[userId] = list;
+        SuggestionService.instance.recordNames(list.expand((g) => g.members));
+        await _saveGroupsCache(userId, list);
+        _groupsStreamController.add(Map.from(_mockGroupsByUser));
+      } catch (e) {
+        debugPrint('Splitwise getGroupsOnce note: $e');
+      }
+    }
+    return getCachedGroups(userId, status: status);
+  }
+
+  Future<void> preloadForUser(String userId) async {
+    if (userId.isEmpty) return;
+    await getGroupsOnce(userId);
+  }
+
   List<SplitwiseGroupModel> getCachedGroups(String userId, {String? status}) {
+    _ensureGroupsLoaded(userId);
     final list = List<SplitwiseGroupModel>.from(_mockGroupsByUser[userId] ?? []);
     _sortGroups(list);
     if (status != null) {
@@ -66,6 +157,7 @@ class SplitwiseService {
           _sortGroups(list);
           _mockGroupsByUser[userId] = list;
           SuggestionService.instance.recordNames(list.expand((g) => g.members));
+          _saveGroupsCache(userId, list);
           if (status != null) {
             return list.where((g) => g.status == status).toList();
           }
@@ -166,6 +258,7 @@ class SplitwiseService {
     final currentList = _mockGroupsByUser[userId] ?? [];
     _mockGroupsByUser[userId] = [group, ...currentList];
     _mockExpensesByGroup[groupId] = [];
+    _saveGroupsCache(userId, _mockGroupsByUser[userId]!);
     _groupsStreamController.add(Map.from(_mockGroupsByUser));
     _expensesStreamController.add(Map.from(_mockExpensesByGroup));
 
@@ -206,6 +299,7 @@ class SplitwiseService {
       );
       currentList[idx] = updated;
       _mockGroupsByUser[userId] = List.from(currentList);
+      _saveGroupsCache(userId, _mockGroupsByUser[userId]!);
       _groupsStreamController.add(Map.from(_mockGroupsByUser));
 
       if (Firebase.apps.isNotEmpty) {
@@ -261,6 +355,7 @@ class SplitwiseService {
         _expensesStreamController.add(Map.from(_mockExpensesByGroup));
       }
 
+      _saveGroupsCache(userId, _mockGroupsByUser[userId]!);
       _groupsStreamController.add(Map.from(_mockGroupsByUser));
 
       if (Firebase.apps.isNotEmpty) {
@@ -304,6 +399,7 @@ class SplitwiseService {
       final updated = currentList[idx].copyWith(status: 'done', updatedAt: now);
       currentList[idx] = updated;
       _mockGroupsByUser[userId] = List.from(currentList);
+      _saveGroupsCache(userId, _mockGroupsByUser[userId]!);
       _groupsStreamController.add(Map.from(_mockGroupsByUser));
 
       if (Firebase.apps.isNotEmpty) {
@@ -335,6 +431,7 @@ class SplitwiseService {
       final updated = currentList[idx].copyWith(status: 'active', updatedAt: now);
       currentList[idx] = updated;
       _mockGroupsByUser[userId] = List.from(currentList);
+      _saveGroupsCache(userId, _mockGroupsByUser[userId]!);
       _groupsStreamController.add(Map.from(_mockGroupsByUser));
 
       if (Firebase.apps.isNotEmpty) {
@@ -362,6 +459,7 @@ class SplitwiseService {
     final currentList = _mockGroupsByUser[userId] ?? [];
     _mockGroupsByUser[userId] = currentList.where((g) => g.id != groupId).toList();
     _mockExpensesByGroup.remove(groupId);
+    _saveGroupsCache(userId, _mockGroupsByUser[userId]!);
     _groupsStreamController.add(Map.from(_mockGroupsByUser));
     _expensesStreamController.add(Map.from(_mockExpensesByGroup));
 

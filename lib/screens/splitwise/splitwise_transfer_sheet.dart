@@ -31,8 +31,6 @@ class SplitwiseTransferSheet extends StatefulWidget {
 }
 
 class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
-  static const String _createSuggestedId = '__create_suggested_person__';
-
   late final TextEditingController _amountController;
   late final TextEditingController _noteController;
 
@@ -70,15 +68,29 @@ class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
       _loadOwnerGroups(userId);
     } else {
       final cachedPersons = UdhaarService.instance.getCachedPersons(userId);
-      final suggested = widget.suggestedPersonName?.trim() ?? '';
-      if (suggested.isNotEmpty) {
-        final matched = cachedPersons.cast<UdhaarPersonModel?>().firstWhere(
-              (p) => p!.name.trim().toLowerCase() == suggested.toLowerCase(),
-              orElse: () => null,
-            );
-        _selectedPersonId = matched?.id ?? _createSuggestedId;
-      } else if (cachedPersons.isNotEmpty) {
-        _selectedPersonId = cachedPersons.first.id;
+      _applyPersonDefaultSelection(cachedPersons);
+      if (userId.isNotEmpty) {
+        UdhaarService.instance.getPersonsOnce(userId).then((fetched) {
+          if (!mounted) return;
+          setState(() {
+            _applyPersonDefaultSelection(fetched);
+          });
+        });
+      }
+    }
+  }
+
+  void _applyPersonDefaultSelection(List<UdhaarPersonModel> persons) {
+    final suggested = widget.suggestedPersonName?.trim() ?? '';
+    if (suggested.isNotEmpty) {
+      final matched = persons.cast<UdhaarPersonModel?>().firstWhere(
+            (p) => p!.name.trim().toLowerCase() == suggested.toLowerCase(),
+            orElse: () => null,
+          );
+      if (matched != null &&
+          (_selectedPersonId == null ||
+              !persons.any((p) => p.id == _selectedPersonId))) {
+        _selectedPersonId = matched.id;
       }
     }
   }
@@ -159,7 +171,8 @@ class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
   }
 
   Future<void> _addNewUdhaarPerson(String userId) async {
-    final controller = TextEditingController();
+    final prefill = widget.suggestedPersonName?.trim() ?? '';
+    final controller = TextEditingController(text: prefill);
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -194,12 +207,20 @@ class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
     );
 
     if (name != null && name.isNotEmpty) {
-      final created = await UdhaarService.instance.addPerson(
-        userId: userId,
-        name: name,
-      );
+      final existing = UdhaarService.instance
+          .getCachedPersons(userId)
+          .cast<UdhaarPersonModel?>()
+          .firstWhere(
+            (p) => p!.name.trim().toLowerCase() == name.trim().toLowerCase(),
+            orElse: () => null,
+          );
+      final target = existing ??
+          await UdhaarService.instance.addPerson(
+            userId: userId,
+            name: name,
+          );
       if (mounted) {
-        setState(() => _selectedPersonId = created.id);
+        setState(() => _selectedPersonId = target.id);
       }
     }
   }
@@ -280,23 +301,22 @@ class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
         }
       } else {
         UdhaarPersonModel? targetPerson;
-        if (_selectedPersonId == _createSuggestedId &&
-            (widget.suggestedPersonName?.trim().isNotEmpty ?? false)) {
-          targetPerson = await UdhaarService.instance.addPerson(
-            userId: user.id,
-            name: widget.suggestedPersonName!.trim(),
-          );
-        } else if (_selectedPersonId != null) {
+        final suggestedName = widget.suggestedPersonName?.trim() ?? '';
+        if (_selectedPersonId != null) {
           targetPerson = persons.cast<UdhaarPersonModel?>().firstWhere(
                 (p) => p!.id == _selectedPersonId,
-                orElse: () => persons.isNotEmpty ? persons.first : null,
+                orElse: () => null,
               );
-        } else if (persons.isNotEmpty) {
-          targetPerson = persons.first;
+        }
+        if (targetPerson == null && suggestedName.isNotEmpty) {
+          targetPerson = persons.cast<UdhaarPersonModel?>().firstWhere(
+                (p) => p!.name.trim().toLowerCase() == suggestedName.toLowerCase(),
+                orElse: () => null,
+              );
         }
 
         if (targetPerson == null) {
-          _showError('Please add or select a person in Udhaar');
+          _showError('Please select an Udhaar contact or tap New');
           setState(() => _isSaving = false);
           return;
         }
@@ -327,7 +347,30 @@ class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
   @override
   Widget build(BuildContext context) {
     final userId = AuthService.instance.currentUser?.id ?? '';
-    final persons = UdhaarService.instance.getCachedPersons(userId);
+
+    if (widget.allowGroupTransfer) {
+      return _buildSheetContent(
+        context,
+        userId,
+        UdhaarService.instance.getCachedPersons(userId),
+      );
+    }
+
+    return StreamBuilder<List<UdhaarPersonModel>>(
+      stream: UdhaarService.instance.streamPersons(userId),
+      initialData: UdhaarService.instance.getCachedPersons(userId),
+      builder: (context, snapshot) {
+        final persons = snapshot.data ?? UdhaarService.instance.getCachedPersons(userId);
+        return _buildSheetContent(context, userId, persons);
+      },
+    );
+  }
+
+  Widget _buildSheetContent(
+    BuildContext context,
+    String userId,
+    List<UdhaarPersonModel> persons,
+  ) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     final title = widget.allowGroupTransfer
@@ -428,26 +471,32 @@ class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
 
   Widget _buildUdhaarSection(String userId, List<UdhaarPersonModel> persons) {
     final suggested = widget.suggestedPersonName?.trim() ?? '';
-    final hasSuggestedMatch = suggested.isNotEmpty &&
-        persons.any((p) => p.name.trim().toLowerCase() == suggested.toLowerCase());
-
-    final items = <DropdownMenuItem<String>>[];
-    if (suggested.isNotEmpty && !hasSuggestedMatch) {
-      items.add(
-        DropdownMenuItem<String>(
-          value: _createSuggestedId,
-          child: Text('Create & add to "$suggested"'),
-        ),
-      );
-    }
-    for (final p in persons) {
-      items.add(DropdownMenuItem<String>(value: p.id, child: Text(p.name)));
+    UdhaarPersonModel? matchedSuggested;
+    if (suggested.isNotEmpty) {
+      for (final p in persons) {
+        if (p.name.trim().toLowerCase() == suggested.toLowerCase()) {
+          matchedSuggested = p;
+          break;
+        }
+      }
     }
 
-    final validValues = items.map((e) => e.value).toSet();
-    final dropdownVal = validValues.contains(_selectedPersonId)
+    final items = persons
+        .map(
+          (p) => DropdownMenuItem<String>(
+            value: p.id,
+            child: Text(
+              p.name,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        )
+        .toList();
+
+    final validValues = persons.map((e) => e.id).toSet();
+    final String? dropdownVal = validValues.contains(_selectedPersonId)
         ? _selectedPersonId
-        : (items.isNotEmpty ? items.first.value : null);
+        : matchedSuggested?.id;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -455,18 +504,19 @@ class _SplitwiseTransferSheetState extends State<SplitwiseTransferSheet> {
         Row(
           children: [
             Expanded(
-              child: items.isEmpty
-                  ? const Text(
-                      'No Udhaar contacts yet. Tap + New.',
-                      style: TextStyle(fontSize: 13.0, color: Color(0xFF64748B)),
-                    )
-                  : DropdownButtonFormField<String>(
-                      key: const Key('transfer_udhaar_person_dropdown'),
-                      initialValue: dropdownVal,
-                      decoration: const InputDecoration(labelText: 'Udhaar Contact'),
-                      items: items,
-                      onChanged: (val) => setState(() => _selectedPersonId = val),
-                    ),
+              key: const Key('transfer_udhaar_person_dropdown'),
+              child: DropdownButtonFormField<String>(
+                key: ValueKey('udhaar_dd_${dropdownVal ?? 'none'}_${persons.length}'),
+                initialValue: dropdownVal,
+                isExpanded: true,
+                hint: const Text('Select'),
+                disabledHint: const Text('Select'),
+                decoration: const InputDecoration(labelText: 'Udhaar Contact'),
+                items: items,
+                onChanged: persons.isEmpty
+                    ? null
+                    : (val) => setState(() => _selectedPersonId = val),
+              ),
             ),
             const SizedBox(width: 8.0),
             TextButton.icon(

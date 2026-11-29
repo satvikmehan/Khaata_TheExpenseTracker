@@ -31,6 +31,8 @@ import 'package:expense_tracker/screens/expense/add_transaction_screen.dart';
 import 'package:expense_tracker/models/transaction_summary_model.dart';
 import 'package:expense_tracker/screens/summary/transaction_summary_screen.dart';
 import 'package:expense_tracker/screens/upi/receive_qr_screen.dart';
+import 'package:expense_tracker/screens/splitwise/splitwise_transfer_sheet.dart';
+import 'package:expense_tracker/services/app_sync_service.dart';
 import 'package:expense_tracker/services/theme_service.dart';
 import 'package:expense_tracker/services/transaction_summary_service.dart';
 import 'package:expense_tracker/services/upi_service.dart';
@@ -38,6 +40,8 @@ import 'package:expense_tracker/services/upi_service.dart';
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    AppSyncService.instance.resetSession();
+    GroupService.instance.clearMockData();
     ThemeService.instance.clearMockData();
     TransactionSummaryService.instance.clearMockData();
     UdhaarService.instance.clearMockData();
@@ -1957,7 +1961,15 @@ void main() {
     expect(find.text('Transfer to Udhaar'), findsWidgets);
     expect(find.text('Group'), findsNothing);
     expect(find.text('Cash'), findsNothing);
-    expect(find.text('Create & add to "Rahul"'), findsOneWidget);
+    expect(find.text('Create & add to "Rahul"'), findsNothing);
+    expect(find.text('Select'), findsWidgets);
+
+    // Use the adjacent New button (pre-filled with "Rahul") to add the contact
+    await tester.tap(find.byKey(const Key('transfer_new_udhaar_person_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byKey(const Key('confirm_transfer_amount_btn')));
     await tester.pumpAndSettle();
 
@@ -2603,6 +2615,218 @@ void main() {
     await tester.tap(find.byKey(const Key('drawer_udhaar_btn')));
     await tester.pumpAndSettle();
     expect(find.text('Udhaar'), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Money Received Back row in group options transfers directly to Udhaar',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'ReceivedTransferUser',
+    );
+    final group = await GroupService.instance.createGroup(
+      name: 'Outing Food',
+      userId: user.id,
+    );
+    final month = await ExpenseService.instance.getOrCreateActiveMonth(group.id);
+    final now = DateTime.now();
+
+    await ExpenseService.instance.addTransaction(
+      groupId: group.id,
+      monthId: month.id,
+      name: 'Fries',
+      amount: 300,
+      receivedEntries: [
+        ReceivedEntry(id: 'r1', fromName: 'Rubal', amount: 100, date: now),
+      ],
+      type: 'expense',
+      date: now,
+      createdBy: user.id,
+    );
+
+    await tester.pumpWidget(MaterialApp(home: ExpenseHomeScreen(group: group)));
+    await tester.pumpAndSettle();
+
+    // Tap Fries entry to open options sheet -> shows Rubal row with small Udhaar transfer button
+    await tester.tap(find.text('Fries'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('transfer_received_to_udhaar_0')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('transfer_received_to_udhaar_0')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Transfer to Udhaar'), findsWidgets);
+    expect(find.text('Create & add to "Rubal"'), findsNothing);
+    expect(find.text('Select'), findsWidgets);
+
+    // Confirming without selecting/adding a contact does not create one automatically
+    await tester.tap(find.byKey(const Key('confirm_transfer_amount_btn')));
+    await tester.pumpAndSettle();
+    expect(UdhaarService.instance.getCachedPersons(user.id), isEmpty);
+
+    // Add via New button (pre-filled with "Rubal") then confirm transfer
+    await tester.tap(find.byKey(const Key('transfer_new_udhaar_person_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('confirm_transfer_amount_btn')));
+    await tester.pumpAndSettle();
+
+    final persons = UdhaarService.instance.getCachedPersons(user.id);
+    expect(persons.length, 1);
+    expect(persons.first.name, 'Rubal');
+    expect(persons.first.total, -100);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Cold-start cache & AppSyncService restore Groups, Udhaar, Splitwise & prefs',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'Satvik',
+    );
+
+    await GroupService.instance.createGroup(
+      name: 'Outing Food',
+      userId: user.id,
+      userName: 'Satvik',
+    );
+    await UdhaarService.instance.addPerson(userId: user.id, name: 'Rubal');
+    await SplitwiseService.instance.createGroup(
+      userId: user.id,
+      name: 'Goa Trip',
+      date: DateTime.now(),
+      members: ['Satvik', 'Rubal'],
+    );
+    await ThemeService.instance.setDarkMode(true);
+    await SmsService.instance.setSameTimeDedupEnabled(false, userId: user.id);
+    await UpiService.instance.saveUpiSettings(
+      userId: user.id,
+      upiId: 'satvik@okicici',
+      payeeName: 'Satvik Mehan',
+    );
+    SuggestionService.instance.recordDescription('Chai');
+    SuggestionService.instance.recordName('Rubal');
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Simulate cold RAM restart while preserving SharedPreferences disk cache
+    AppSyncService.instance.resetSession();
+    GroupService.instance.clearMockData();
+    UdhaarService.instance.clearMockData();
+    SplitwiseService.instance.clearMockData();
+    ThemeService.instance.clearMockData();
+    SmsService.instance.clearMockData();
+    SuggestionService.instance.clearMockData();
+    UpiService.instance.clearMockData();
+
+    expect(GroupService.instance.getCachedUserGroups(user.id), isEmpty);
+    expect(UdhaarService.instance.getCachedPersons(user.id), isEmpty);
+    expect(SplitwiseService.instance.getCachedGroups(user.id), isEmpty);
+
+    await ThemeService.instance.initialize();
+    await SmsService.instance.initialize();
+    await SuggestionService.instance.initialize();
+    await AppSyncService.instance.warmUpForUser(user.id);
+
+    expect(
+      GroupService.instance.getCachedUserGroups(user.id).map((g) => g.name),
+      contains('Outing Food'),
+    );
+    expect(
+      UdhaarService.instance.getCachedPersons(user.id).map((p) => p.name),
+      contains('Rubal'),
+    );
+    expect(
+      SplitwiseService.instance.getCachedGroups(user.id).map((g) => g.name),
+      contains('Goa Trip'),
+    );
+    expect(ThemeService.instance.isDarkMode, isTrue);
+    expect(SmsService.instance.sameTimeDedupEnabled, isFalse);
+    expect(UpiService.instance.getUpiId(user.id), 'satvik@okicici');
+    expect(
+      SuggestionService.instance.getDescriptionSuggestions('Ch'),
+      contains('Chai'),
+    );
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Transfer to Udhaar matches cached contact without visiting Udhaar tab first',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'Satvik',
+    );
+
+    await UdhaarService.instance.addPerson(userId: user.id, name: 'Rubal');
+
+    // Simulate fresh cold start in RAM (SharedPreferences still has Rubal cached)
+    AppSyncService.instance.resetSession();
+    UdhaarService.instance.clearMockData();
+    expect(UdhaarService.instance.getCachedPersons(user.id), isEmpty);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SplitwiseTransferSheet(
+              initialAmount: 100,
+              initialNote: 'Fries',
+              suggestedPersonName: 'Rubal',
+              suggestedTheyOwe: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Create & add to "Rubal"'), findsNothing);
+    expect(find.text('Rubal'), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('confirm_transfer_amount_btn')));
+    await tester.pumpAndSettle();
+
+    final persons = UdhaarService.instance.getCachedPersons(user.id);
+    expect(persons.length, 1);
+    expect(persons.first.name, 'Rubal');
+    expect(persons.first.total, -100);
+
+    // Unmatched name shows "Select" (no "Create & add to ..." and does not default to another person)
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: SplitwiseTransferSheet(
+              initialAmount: 550.86,
+              initialNote: 'Diwali - Ananya',
+              suggestedPersonName: 'Ananya',
+              suggestedTheyOwe: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Create & add to "Ananya"'), findsNothing);
+    expect(find.text('Select'), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('confirm_transfer_amount_btn')));
+    await tester.pumpAndSettle();
+
+    final personsAfter = UdhaarService.instance.getCachedPersons(user.id);
+    expect(personsAfter.length, 1);
+    expect(personsAfter.first.total, -100);
 
     await AuthService.instance.logOut();
   });
