@@ -8,6 +8,8 @@ import '../../services/auth_service.dart';
 import '../../services/email_service.dart';
 import '../../services/group_service.dart';
 import '../../services/sms_service.dart';
+import '../../services/theme_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/empty_state.dart';
 import '../expense/expense_home_screen.dart';
 import 'archived_groups_screen.dart';
@@ -16,6 +18,8 @@ import 'join_group_screen.dart';
 import '../sms/unsettled_sms_screen.dart';
 import '../udhaar/udhaar_screen.dart';
 import '../splitwise/splitwise_home_screen.dart';
+import '../summary/transaction_summary_screen.dart';
+import '../upi/receive_qr_screen.dart';
 
 import '../../widgets/longer_hold_drag_start_listener.dart';
 export '../../widgets/longer_hold_drag_start_listener.dart';
@@ -317,153 +321,316 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
         }
 
         return Scaffold(
-          backgroundColor: const Color(0xFFF8FAFC),
-          appBar: AppBar(
-            title: const Text('Khaata'),
-            actions: [
-              StreamBuilder<List<GroupModel>>(
-                stream: GroupService.instance.streamUserGroups(currentUser.id),
-                initialData: GroupService.instance.getCachedUserGroups(currentUser.id),
-                builder: (context, groupSnap) {
-                  final archivedCount = (groupSnap.data ?? [])
-                      .where((g) => g.isArchivedFor(currentUser.id))
-                      .length;
-                  return IconButton(
-                    tooltip: 'Archived Groups',
-                    icon: Badge(
-                      isLabelVisible: archivedCount > 0,
-                      label: Text('$archivedCount'),
-                      backgroundColor: const Color(0xFF475569),
-                      child: const Icon(Icons.archive_outlined, size: 21),
-                    ),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const ArchivedGroupsScreen(),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-              StreamBuilder<List<UnsettledSmsModel>>(
-                stream: SmsService.instance.streamUnsettled(currentUser.id),
-                initialData: SmsService.instance.getCachedUnsettled(currentUser.id),
-                builder: (context, smsSnap) {
-                  final count = smsSnap.data?.length ?? 0;
-                  return IconButton(
-                    tooltip: 'Unsettled Messages',
-                    icon: Badge(
-                      isLabelVisible: count > 0,
-                      label: Text('$count'),
-                      backgroundColor: const Color(0xFFDC2626),
-                      child: const Icon(Icons.mark_email_unread_outlined, size: 21),
-                    ),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const UnsettledSmsScreen(),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-              IconButton(
-                tooltip: 'Splitwise',
-                icon: const Icon(Icons.call_split_rounded, size: 21),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const SplitwiseHomeScreen(),
-                    ),
-                  );
-                },
-              ),
-              IconButton(
-                tooltip: 'Udhaar',
-                icon: const Icon(Icons.menu_book_rounded, size: 21),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const UdhaarScreen(),
-                    ),
-                  );
-                },
-              ),
-              IconButton(
-                tooltip: 'Log Out',
-                icon: const Icon(Icons.logout_outlined, size: 20),
-                onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      title: const Text('Log Out'),
-                      content: const Text('Are you sure you want to log out?'),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, false),
-                          child: const Text('Cancel'),
-                        ),
-                        ElevatedButton(
-                          onPressed: () => Navigator.pop(ctx, true),
-                          child: const Text('Log Out'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (confirmed == true) {
-                    await AuthService.instance.logOut();
-                  }
-                },
-              ),
-            ],
-          ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                // User greeting banner (aligned, click to edit name, no phone or email)
-                InkWell(
-                  onTap: () => _showEditNameDialog(context, currentUser),
-                  child: Container(
+          backgroundColor: context.bgPage,
+          drawer: Drawer(
+            backgroundColor: context.bgSurface,
+            child: SafeArea(
+              child: Column(
+                children: [
+                  Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0),
-                    color: Colors.white,
+                    padding: const EdgeInsets.fromLTRB(20.0, 20.0, 10.0, 18.0),
+                    color: const Color(0xFF0F172A),
                     child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        CircleAvatar(
-                          radius: 18,
-                          backgroundColor: const Color(0xFFE2E8F0),
-                          child: Text(
-                            currentUser.name.isNotEmpty
-                                ? currentUser.name[0].toUpperCase()
-                                : 'U',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15.0,
-                              color: Color(0xFF1E293B),
+                        Expanded(
+                          child: InkWell(
+                            key: const Key('drawer_profile_btn'),
+                            borderRadius: BorderRadius.circular(8.0),
+                            onTap: () => _showEditNameDialog(this.context, currentUser),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 22,
+                                  backgroundColor: Colors.white.withValues(alpha: 0.16),
+                                  child: Text(
+                                    currentUser.name.isNotEmpty
+                                        ? currentUser.name[0].toUpperCase()
+                                        : 'U',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 18.0,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 14.0),
+                                Expanded(
+                                  child: Text(
+                                    currentUser.name.isNotEmpty ? currentUser.name : 'User',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 17.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6.0),
+                                const Icon(
+                                  Icons.edit_outlined,
+                                  size: 17,
+                                  color: Color(0xFFCBD5E1),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        const SizedBox(width: 14.0),
-                        Expanded(
-                          child: Text(
-                            currentUser.name.isNotEmpty ? currentUser.name : 'User',
-                            style: const TextStyle(
-                              fontSize: 16.0,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF0F172A),
-                            ),
-                          ),
+                        const SizedBox(width: 4.0),
+                        ValueListenableBuilder<ThemeMode>(
+                          valueListenable: ThemeService.instance.themeMode,
+                          builder: (context, mode, _) {
+                            final isDark = mode == ThemeMode.dark;
+                            return IconButton(
+                              key: const Key('drawer_theme_toggle_btn'),
+                              tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                              icon: Icon(
+                                isDark ? Icons.light_mode_rounded : Icons.dark_mode_outlined,
+                                color: Colors.white,
+                                size: 21,
+                              ),
+                              onPressed: () => ThemeService.instance.toggleTheme(),
+                            );
+                          },
                         ),
                       ],
                     ),
                   ),
-                ),
-                const Divider(height: 1),
-
-                // Unsettled SMS Banner (shown when caught debit/credit SMS entries await action)
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 8.0),
+                      children: [
+                        StreamBuilder<List<UnsettledSmsModel>>(
+                          stream: SmsService.instance.streamUnsettled(currentUser.id),
+                          initialData: SmsService.instance.getCachedUnsettled(currentUser.id),
+                          builder: (context, smsSnap) {
+                            final count = smsSnap.data?.length ?? 0;
+                            return ListTile(
+                              key: const Key('drawer_unsettled_btn'),
+                              leading: Icon(
+                                Icons.mark_email_unread_outlined,
+                                color: context.textPrimary,
+                              ),
+                              title: const Text(
+                                'Unsettled Messages',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              trailing: count > 0
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8.0,
+                                        vertical: 2.0,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFDC2626),
+                                        borderRadius: BorderRadius.circular(12.0),
+                                      ),
+                                      child: Text(
+                                        '$count',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                              onTap: () {
+                                Navigator.pop(context);
+                                Navigator.of(this.context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const UnsettledSmsScreen(),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                        ListTile(
+                          key: const Key('groups_receive_qr_btn'),
+                          leading: Icon(
+                            Icons.qr_code_2_rounded,
+                            color: context.textPrimary,
+                          ),
+                          title: const Text(
+                            'Receive QR',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Generate & share UPI payment QR',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.of(this.context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ReceiveQrScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                        ListTile(
+                          key: const Key('drawer_splitwise_btn'),
+                          leading: Icon(
+                            Icons.call_split_rounded,
+                            color: context.textPrimary,
+                          ),
+                          title: const Text(
+                            'Splitwise',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.of(this.context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const SplitwiseHomeScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                        ListTile(
+                          key: const Key('drawer_udhaar_btn'),
+                          leading: Icon(
+                            Icons.menu_book_rounded,
+                            color: context.textPrimary,
+                          ),
+                          title: const Text(
+                            'Udhaar',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.of(this.context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const UdhaarScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                        ListTile(
+                          key: const Key('drawer_transaction_summary_btn'),
+                          leading: Icon(
+                            Icons.pie_chart_outline_rounded,
+                            color: context.textPrimary,
+                          ),
+                          title: const Text(
+                            'Transaction Summary',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: const Text(
+                            'Weekly, monthly, yearly & lifetime totals',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.of(this.context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const TransactionSummaryScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                        StreamBuilder<List<GroupModel>>(
+                          stream: GroupService.instance.streamUserGroups(currentUser.id),
+                          initialData: GroupService.instance.getCachedUserGroups(currentUser.id),
+                          builder: (context, groupSnap) {
+                            final archivedCount = (groupSnap.data ?? [])
+                                .where((g) => g.isArchivedFor(currentUser.id))
+                                .length;
+                            return ListTile(
+                              key: const Key('drawer_archived_groups_btn'),
+                              leading: Icon(
+                                Icons.archive_outlined,
+                                color: context.textPrimary,
+                              ),
+                              title: const Text(
+                                'Archived Groups',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              trailing: archivedCount > 0
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8.0,
+                                        vertical: 2.0,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF475569),
+                                        borderRadius: BorderRadius.circular(12.0),
+                                      ),
+                                      child: Text(
+                                        '$archivedCount',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                              onTap: () {
+                                Navigator.pop(context);
+                                Navigator.of(this.context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const ArchivedGroupsScreen(),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    key: const Key('drawer_logout_btn'),
+                    leading: const Icon(
+                      Icons.logout_outlined,
+                      color: Color(0xFFDC2626),
+                    ),
+                    title: const Text(
+                      'Log Out',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFDC2626),
+                      ),
+                    ),
+                    onTap: () async {
+                      Navigator.pop(context);
+                      final confirmed = await showDialog<bool>(
+                        context: this.context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Log Out'),
+                          content: const Text('Are you sure you want to log out?'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Log Out'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true) {
+                        await AuthService.instance.logOut();
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          body: SafeArea(
+            child: Stack(
+              children: [
+                Column(
+                  children: [
+                    const SizedBox(height: 54.0),
+                    // Unsettled SMS Banner (shown when caught debit/credit SMS entries await action)
                 StreamBuilder<List<UnsettledSmsModel>>(
                   stream: SmsService.instance.streamUnsettled(currentUser.id),
                   initialData: SmsService.instance.getCachedUnsettled(currentUser.id),
@@ -557,20 +724,20 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.archive_outlined, size: 48, color: Colors.grey.shade400),
+                              Icon(Icons.archive_outlined, size: 48, color: context.textMuted),
                               const SizedBox(height: 14.0),
-                              const Text(
+                              Text(
                                 'All groups are archived',
                                 style: TextStyle(
                                   fontSize: 17.0,
                                   fontWeight: FontWeight.w700,
-                                  color: Color(0xFF0F172A),
+                                  color: context.textPrimary,
                                 ),
                               ),
                               const SizedBox(height: 8.0),
                               Text(
                                 'You have $archivedCount archived ${archivedCount == 1 ? "group" : "groups"}.',
-                                style: TextStyle(fontSize: 13.0, color: Colors.grey.shade600),
+                                style: TextStyle(fontSize: 13.0, color: context.textSecondary),
                               ),
                               const SizedBox(height: 16.0),
                               OutlinedButton.icon(
@@ -665,9 +832,9 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
             Container(
               padding: const EdgeInsets.all(16.0),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.bgSurface,
                 border: Border(
-                  top: BorderSide(color: Colors.grey.shade200),
+                  top: BorderSide(color: context.borderSubtle),
                 ),
               ),
               child: Row(
@@ -710,8 +877,46 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
             ),
           ],
         ),
-      ),
-    );
+        Positioned(
+          top: 8.0,
+          left: 14.0,
+          child: Builder(
+            builder: (btnContext) => StreamBuilder<List<UnsettledSmsModel>>(
+              stream: SmsService.instance.streamUnsettled(currentUser.id),
+              initialData: SmsService.instance.getCachedUnsettled(currentUser.id),
+              builder: (context, smsSnap) {
+                final count = smsSnap.data?.length ?? 0;
+                return Material(
+                  color: context.bgSurface,
+                  elevation: 2.5,
+                  shadowColor: Colors.black.withValues(alpha: 0.14),
+                  shape: CircleBorder(
+                    side: BorderSide(color: context.borderSubtle, width: 1.0),
+                  ),
+                  child: IconButton(
+                    key: const Key('groups_menu_btn'),
+                    tooltip: 'Menu',
+                    icon: Badge(
+                      isLabelVisible: count > 0,
+                      label: Text('$count'),
+                      backgroundColor: const Color(0xFFDC2626),
+                      child: Icon(
+                        Icons.menu_rounded,
+                        size: 22,
+                        color: context.textPrimary,
+                      ),
+                    ),
+                    onPressed: () => Scaffold.of(btnContext).openDrawer(),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    ),
+  ),
+);
   },
 );
 }
@@ -729,9 +934,9 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
       child: Container(
         padding: const EdgeInsets.all(16.0),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.bgSurface,
           borderRadius: BorderRadius.circular(4.0),
-          border: Border.all(color: Colors.grey.shade200),
+          border: Border.all(color: context.borderSubtle),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -742,10 +947,10 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                 Expanded(
                   child: Text(
                     group.name,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 17.0,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF0F172A),
+                      color: context.textPrimary,
                     ),
                   ),
                 ),
@@ -753,8 +958,8 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                   padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
                   decoration: BoxDecoration(
                     color: group.isFull
-                        ? const Color(0xFFF1F5F9)
-                        : const Color(0xFFFEF3C7),
+                        ? context.bgSubtle
+                        : (context.isDarkMode ? const Color(0xFF78350F) : const Color(0xFFFEF3C7)),
                     borderRadius: BorderRadius.circular(4.0),
                   ),
                   child: Text(
@@ -763,8 +968,8 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                       fontSize: 11.0,
                       fontWeight: FontWeight.w600,
                       color: group.isFull
-                          ? const Color(0xFF475569)
-                          : const Color(0xFF92400E),
+                          ? context.textSecondary
+                          : (context.isDarkMode ? const Color(0xFFFDE68A) : const Color(0xFF92400E)),
                     ),
                   ),
                 ),
@@ -775,7 +980,7 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                   icon: Icon(
                     Icons.more_vert_rounded,
                     size: 19,
-                    color: Colors.grey.shade600,
+                    color: context.textMuted,
                   ),
                   onSelected: (value) {
                     if (value == 'rename') {
@@ -816,16 +1021,16 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                   'Invite Code: ',
                   style: TextStyle(
                     fontSize: 12.0,
-                    color: Colors.grey.shade500,
+                    color: context.textMuted,
                   ),
                 ),
                 Text(
                   group.inviteCode,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.0,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 1.0,
-                    color: Color(0xFF0F172A),
+                    color: context.textPrimary,
                   ),
                 ),
                 const SizedBox(width: 8.0),
@@ -847,17 +1052,17 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                     child: Icon(
                       Icons.copy_rounded,
                       size: 14.0,
-                      color: Colors.grey.shade600,
+                      color: context.textMuted,
                     ),
                   ),
                 ),
                 const Spacer(),
-                const Text(
+                Text(
                   'Open Tracker →',
                   style: TextStyle(
                     fontSize: 13.0,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF0F172A),
+                    color: context.textPrimary,
                   ),
                 ),
               ],

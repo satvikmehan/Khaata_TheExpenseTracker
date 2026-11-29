@@ -111,6 +111,22 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
+                    "isNotificationAccessEnabled" -> {
+                        val enabledListeners = Settings.Secure.getString(
+                            contentResolver,
+                            "enabled_notification_listeners",
+                        ) ?: ""
+                        result.success(enabledListeners.contains(packageName))
+                    }
+                    "openNotificationAccessSettings" -> {
+                        try {
+                            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

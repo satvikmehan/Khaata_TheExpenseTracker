@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/transaction_model.dart';
 import '../services/suggestion_service.dart';
+import '../theme/app_colors.dart';
 import 'suggestion_field_wrapper.dart';
 
 class _ReceivedDraft {
@@ -27,6 +28,7 @@ class _TransactionOptionsSheet extends StatefulWidget {
   final TransactionModel transaction;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onTransferToSummary;
   final ValueChanged<double>? onUpdateReceived;
   final ValueChanged<List<ReceivedEntry>>? onUpdateReceivedEntries;
 
@@ -34,6 +36,7 @@ class _TransactionOptionsSheet extends StatefulWidget {
     required this.transaction,
     this.onEdit,
     this.onDelete,
+    this.onTransferToSummary,
     this.onUpdateReceived,
     this.onUpdateReceivedEntries,
   });
@@ -135,10 +138,10 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                       children: [
                         Text(
                           transaction.name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 18.0,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: context.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 2.0),
@@ -146,7 +149,7 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                           '${transaction.fullDateString} • Spend: ${transaction.formattedSpendAmount}',
                           style: TextStyle(
                             fontSize: 12.0,
-                            color: Colors.grey.shade600,
+                            color: context.textSecondary,
                           ),
                         ),
                       ],
@@ -183,9 +186,9 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                 Container(
                   padding: const EdgeInsets.all(14.0),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
+                    color: context.bgPage,
                     borderRadius: BorderRadius.circular(8.0),
-                    border: Border.all(color: Colors.grey.shade200),
+                    border: Border.all(color: context.borderSubtle),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -193,12 +196,12 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
+                          Text(
                             'Money Received Back',
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                           ),
                           if (effectiveReceived > 0)
@@ -234,7 +237,7 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                                 style: TextStyle(
                                   fontSize: 11.0,
                                   fontWeight: FontWeight.w700,
-                                  color: Colors.grey.shade700,
+                                  color: context.textSecondary,
                                 ),
                               ),
                             ),
@@ -246,7 +249,7 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                                 style: TextStyle(
                                   fontSize: 11.0,
                                   fontWeight: FontWeight.w700,
-                                  color: Colors.grey.shade700,
+                                  color: context.textSecondary,
                                 ),
                               ),
                             ),
@@ -271,11 +274,11 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                                     key: Key('received_name_input_$idx'),
                                     controller: row.nameController,
                                     textCapitalization: TextCapitalization.words,
-                                    decoration: const InputDecoration(
+                                    decoration: InputDecoration(
                                       hintText: 'Name (e.g. Rahul)',
-                                      fillColor: Colors.white,
+                                      fillColor: context.bgInput,
                                       isDense: true,
-                                      contentPadding: EdgeInsets.symmetric(
+                                      contentPadding: const EdgeInsets.symmetric(
                                         horizontal: 10.0,
                                         vertical: 10.0,
                                       ),
@@ -295,12 +298,12 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                                     decimal: true,
                                   ),
                                   onChanged: (_) => setState(() {}),
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                     hintText: '0',
                                     prefixText: '₹ ',
-                                    fillColor: Colors.white,
+                                    fillColor: context.bgInput,
                                     isDense: true,
-                                    contentPadding: EdgeInsets.symmetric(
+                                    contentPadding: const EdgeInsets.symmetric(
                                       horizontal: 10.0,
                                       vertical: 10.0,
                                     ),
@@ -315,7 +318,7 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                                   icon: Icon(
                                     Icons.close_rounded,
                                     size: 18,
-                                    color: Colors.grey.shade600,
+                                    color: context.textSecondary,
                                   ),
                                   onPressed: () {
                                     setState(() {
@@ -420,9 +423,25 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
 
               const SizedBox(height: 8.0),
               const Divider(),
+              if (widget.onTransferToSummary != null)
+                ListTile(
+                  key: const Key('tx_transfer_to_summary_btn'),
+                  leading: Icon(
+                    Icons.pie_chart_outline_rounded,
+                    color: context.textPrimary,
+                  ),
+                  title: const Text(
+                    'Transfer to Transaction Summary',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onTransferToSummary?.call();
+                  },
+                ),
               if (widget.onEdit != null)
                 ListTile(
-                  leading: const Icon(Icons.edit_outlined, color: Color(0xFF0F172A)),
+                  leading: Icon(Icons.edit_outlined, color: context.textPrimary),
                   title: const Text(
                     'Edit Entry Details',
                     style: TextStyle(fontWeight: FontWeight.w600),
@@ -485,6 +504,7 @@ class TransactionTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onTransferToSummary;
   final ValueChanged<double>? onUpdateReceived;
   final ValueChanged<List<ReceivedEntry>>? onUpdateReceivedEntries;
 
@@ -494,6 +514,7 @@ class TransactionTile extends StatelessWidget {
     this.onTap,
     this.onEdit,
     this.onDelete,
+    this.onTransferToSummary,
     this.onUpdateReceived,
     this.onUpdateReceivedEntries,
   });
@@ -506,11 +527,16 @@ class TransactionTile extends StatelessWidget {
 
     final canEditReceived =
         onUpdateReceivedEntries != null || onUpdateReceived != null;
-    if (!canEditReceived && onEdit == null && onDelete == null) return;
+    if (!canEditReceived &&
+        onEdit == null &&
+        onDelete == null &&
+        onTransferToSummary == null) {
+      return;
+    }
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(12.0)),
@@ -519,6 +545,7 @@ class TransactionTile extends StatelessWidget {
         transaction: transaction,
         onEdit: onEdit,
         onDelete: onDelete,
+        onTransferToSummary: onTransferToSummary,
         onUpdateReceived: onUpdateReceived,
         onUpdateReceivedEntries: onUpdateReceivedEntries,
       ),
@@ -534,12 +561,27 @@ class TransactionTile extends StatelessWidget {
     final hasReceived = transaction.hasReceived;
     final fromSummary = transaction.receivedFromSummary;
 
+    final DismissDirection swipeDirection;
+    if (onTransferToSummary != null && onDelete != null) {
+      swipeDirection = DismissDirection.horizontal;
+    } else if (onTransferToSummary != null) {
+      swipeDirection = DismissDirection.endToStart;
+    } else if (onDelete != null) {
+      swipeDirection = DismissDirection.startToEnd;
+    } else {
+      swipeDirection = DismissDirection.none;
+    }
+
     return Dismissible(
       key: Key(transaction.id),
-      direction: onDelete != null
-          ? DismissDirection.endToStart
-          : DismissDirection.none,
+      direction: swipeDirection,
       confirmDismiss: (direction) async {
+        if (direction == DismissDirection.endToStart &&
+            onTransferToSummary != null) {
+          onTransferToSummary!();
+          return false; // Snap card back cleanly after opening Transfer menu
+        }
+        if (onDelete == null) return false;
         return await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -566,17 +608,54 @@ class TransactionTile extends StatelessWidget {
       },
       background: Container(
         color: const Color(0xFFDC2626),
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.only(left: 20.0),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.delete_outline, color: Colors.white, size: 22),
+            SizedBox(width: 6.0),
+            Text(
+              'Delete',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 13.0,
+              ),
+            ),
+          ],
+        ),
+      ),
+      secondaryBackground: Container(
+        color: const Color(0xFF0F172A),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20.0),
-        child: const Icon(Icons.delete_outline, color: Colors.white, size: 22),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Transfer',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 13.0,
+              ),
+            ),
+            SizedBox(width: 6.0),
+            Icon(Icons.pie_chart_outline_rounded, color: Colors.white, size: 22),
+          ],
+        ),
       ),
-      onDismissed: (_) {
-        onDelete?.call();
+      onDismissed: (direction) {
+        if (direction == DismissDirection.startToEnd) {
+          onDelete?.call();
+        }
       },
       child: InkWell(
         onTap: (onTap != null ||
                 onUpdateReceived != null ||
                 onUpdateReceivedEntries != null ||
+                onTransferToSummary != null ||
                 onEdit != null ||
                 onDelete != null)
             ? () => _showOptions(context)
@@ -584,10 +663,10 @@ class TransactionTile extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: context.bgSurface,
             border: Border(
               bottom: BorderSide(
-                color: Colors.grey.shade200,
+                color: context.borderSubtle,
                 width: 1.0,
               ),
             ),
@@ -602,10 +681,10 @@ class TransactionTile extends StatelessWidget {
                   children: [
                     Text(
                       transaction.name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15.0,
                         fontWeight: FontWeight.w500,
-                        color: Color(0xFF1E293B),
+                        color: context.textPrimary,
                       ),
                     ),
                     if (hasReceived) ...[
@@ -619,7 +698,7 @@ class TransactionTile extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 12.0,
                               fontWeight: FontWeight.w500,
-                              color: Colors.grey.shade600,
+                              color: context.textMuted,
                             ),
                           ),
                           Text(
@@ -640,7 +719,7 @@ class TransactionTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: Colors.grey.shade600,
+                            color: context.textMuted,
                           ),
                         ),
                       ],
@@ -668,7 +747,7 @@ class TransactionTile extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade500,
+                        color: context.textMuted,
                       ),
                     ),
                   ],

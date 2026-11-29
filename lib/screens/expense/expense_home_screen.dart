@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import '../../theme/app_colors.dart';
+import '../../models/transaction_summary_model.dart';
+import '../../services/auth_service.dart';
+import '../summary/transaction_summary_entry_sheet.dart';
 import 'package:flutter/services.dart';
 import '../../models/group_model.dart';
 import '../../models/month_model.dart';
 import '../../models/transaction_model.dart';
-import '../../services/auth_service.dart';
 import '../../services/expense_service.dart';
 import '../../services/group_service.dart';
 import '../../widgets/empty_state.dart';
@@ -202,7 +205,7 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
   void _showGroupDetails() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(12.0)),
@@ -221,23 +224,23 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                     Expanded(
                       child: Text(
                         _groupName,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 20.0,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F172A),
+                          color: context.textPrimary,
                         ),
                       ),
                     ),
                     IconButton(
                       tooltip: 'Rename Group',
-                      icon: const Icon(Icons.edit_outlined, size: 20, color: Color(0xFF0F172A)),
+                      icon: Icon(Icons.edit_outlined, size: 20, color: context.textPrimary),
                       onPressed: () {
                         Navigator.pop(ctx);
                         _showRenameGroupDialog();
                       },
                     ),
                     IconButton(
-                      icon: const Icon(Icons.close, size: 20, color: Colors.grey),
+                      icon: Icon(Icons.close, size: 20, color: context.textMuted),
                       onPressed: () => Navigator.pop(ctx),
                     ),
                   ],
@@ -250,7 +253,7 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                   style: TextStyle(
                     fontSize: 11.0,
                     fontWeight: FontWeight.w700,
-                    color: Colors.grey.shade500,
+                    color: context.textMuted,
                     letterSpacing: 1.0,
                   ),
                 ),
@@ -272,7 +275,7 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                     if (names.isEmpty) {
                       return Text(
                         '${widget.group.members.length}/${widget.group.maxMembers} members connected',
-                        style: TextStyle(fontSize: 13.0, color: Colors.grey.shade700),
+                        style: TextStyle(fontSize: 13.0, color: context.textSecondary),
                       );
                     }
 
@@ -284,7 +287,7 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                           style: TextStyle(
                             fontSize: 13.0,
                             fontWeight: FontWeight.w500,
-                            color: Colors.grey.shade600,
+                            color: context.textSecondary,
                           ),
                         ),
                         const SizedBox(height: 10.0),
@@ -296,10 +299,10 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                             return Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0),
                               decoration: BoxDecoration(
-                                color: isYou ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+                                color: isYou ? context.accentPrimary : context.bgSubtle,
                                 borderRadius: BorderRadius.circular(20.0),
                                 border: Border.all(
-                                  color: isYou ? const Color(0xFF0F172A) : Colors.grey.shade300,
+                                  color: isYou ? context.accentPrimary : context.borderStrong,
                                 ),
                               ),
                               child: Row(
@@ -307,13 +310,13 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                                 children: [
                                   CircleAvatar(
                                     radius: 11,
-                                    backgroundColor: isYou ? Colors.white : const Color(0xFF0F172A),
+                                    backgroundColor: isYou ? context.accentOnPrimary : context.accentPrimary,
                                     child: Text(
                                       name.isNotEmpty ? name[0].toUpperCase() : '?',
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
-                                        color: isYou ? const Color(0xFF0F172A) : Colors.white,
+                                        color: isYou ? context.accentPrimary : context.accentOnPrimary,
                                       ),
                                     ),
                                   ),
@@ -323,7 +326,7 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                                     style: TextStyle(
                                       fontSize: 13.0,
                                       fontWeight: FontWeight.w600,
-                                      color: isYou ? Colors.white : const Color(0xFF0F172A),
+                                      color: isYou ? context.accentOnPrimary : context.textPrimary,
                                     ),
                                   ),
                                 ],
@@ -341,9 +344,9 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                 Container(
                   padding: const EdgeInsets.all(14.0),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
+                    color: context.bgPage,
                     borderRadius: BorderRadius.circular(4.0),
-                    border: Border.all(color: Colors.grey.shade300),
+                    border: Border.all(color: context.borderStrong),
                   ),
                   child: Row(
                     children: [
@@ -355,18 +358,18 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                             style: TextStyle(
                               fontSize: 11.0,
                               fontWeight: FontWeight.w600,
-                              color: Colors.grey.shade500,
+                              color: context.textMuted,
                               letterSpacing: 1.0,
                             ),
                           ),
                           const SizedBox(height: 4.0),
                           Text(
                             widget.group.inviteCode,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 18.0,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 2.0,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                           ),
                         ],
@@ -396,8 +399,8 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF0F172A),
-                      side: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2),
+                      foregroundColor: context.textPrimary,
+                      side: BorderSide(color: context.borderStrong, width: 1.2),
                       padding: const EdgeInsets.symmetric(vertical: 12.0),
                     ),
                     icon: const Icon(Icons.archive_outlined, size: 18),
@@ -512,7 +515,7 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       appBar: AppBar(
         title: Text(_groupName),
         actions: [
@@ -648,14 +651,14 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                                       horizontal: 20.0,
                                       vertical: 10.0,
                                     ),
-                                    color: const Color(0xFFF8FAFC),
+                                    color: context.bgSubtle,
                                     child: Text(
                                       dateKey,
                                       style: TextStyle(
                                         fontSize: 12.0,
                                         fontWeight: FontWeight.w700,
                                         letterSpacing: 0.5,
-                                        color: Colors.grey.shade700,
+                                        color: context.textSecondary,
                                       ),
                                     ),
                                   ),
@@ -663,6 +666,33 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                                   ...txList.map(
                                     (tx) => TransactionTile(
                                       transaction: tx,
+                                      onTransferToSummary: () {
+                                        final userId =
+                                            AuthService.instance.currentUser?.id;
+                                        if (userId == null) return;
+                                        final amt = tx.netAmount > 0
+                                            ? tx.netAmount
+                                            : tx.amount;
+                                        final inferred =
+                                            TransactionCategory.inferFromText(
+                                          tx.name,
+                                          groupName: _groupName,
+                                        );
+                                        showSummaryTransactionEntrySheet(
+                                          context: context,
+                                          userId: userId,
+                                          initialTitle: tx.name,
+                                          initialAmount: amt.abs(),
+                                          initialCategoryId: inferred.id,
+                                          initialType: tx.isWithdrawal
+                                              ? 'refund'
+                                              : 'expense',
+                                          initialDate: tx.date,
+                                          sourceGroupId: widget.group.id,
+                                          sourceGroupName: _groupName,
+                                          sourceTransactionId: tx.id,
+                                        );
+                                      },
                                       onUpdateReceivedEntries: (entries) {
                                         ExpenseService.instance.updateTransactionReceivedEntries(
                                           groupId: widget.group.id,
@@ -706,9 +736,9 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                         vertical: 12.0,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.bgSurface,
                         border: Border(
-                          top: BorderSide(color: Colors.grey.shade200),
+                          top: BorderSide(color: context.borderSubtle),
                         ),
                       ),
                       child: SafeArea(
@@ -720,20 +750,65 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                               flex: 3,
                               child: ElevatedButton(
                                 style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF0F172A),
-                                  foregroundColor: Colors.white,
+                                  backgroundColor: context.accentPrimary,
+                                  foregroundColor: context.accentOnPrimary,
                                   minimumSize: const Size(0, 48),
                                   elevation: 0,
                                 ),
-                                onPressed: () {
-                                  Navigator.of(context).push(
+                                onPressed: () async {
+                                  final messenger =
+                                      ScaffoldMessenger.of(context);
+                                  final result = await Navigator.of(context)
+                                      .push<Map<String, dynamic>>(
                                     MaterialPageRoute(
                                       builder: (_) => AddTransactionScreen(
                                         groupId: widget.group.id,
                                         monthId: month.id,
+                                        groupName: _groupName,
                                       ),
                                     ),
                                   );
+                                  if (!mounted || result == null) return;
+                                  final userId =
+                                      AuthService.instance.currentUser?.id;
+                                  if (userId == null) return;
+                                  final savedTitle =
+                                      result['title'] as String? ?? '';
+                                  final savedAmt =
+                                      (result['amount'] as num?)?.toDouble() ??
+                                          0.0;
+                                  final savedType =
+                                      result['type'] as String? ?? 'expense';
+                                  final savedDate =
+                                      result['date'] as DateTime? ??
+                                          DateTime.now();
+                                  messenger
+                                    ..clearSnackBars()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        behavior: SnackBarBehavior.floating,
+                                        duration: const Duration(seconds: 5),
+                                        content: Text(
+                                          'Entry saved ($savedTitle)',
+                                        ),
+                                        action: SnackBarAction(
+                                          label: 'Transfer to Summary',
+                                          onPressed: () {
+                                            if (!mounted) return;
+                                            showSummaryTransactionEntrySheet(
+                                              context: this.context,
+                                              userId: userId,
+                                              initialTitle: savedTitle,
+                                              initialAmount: savedAmt,
+                                              initialType: savedType,
+                                              initialDate: savedDate,
+                                              sourceGroupId: widget.group.id,
+                                              sourceGroupName: _groupName,
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    );
                                 },
                                 child: const Text(
                                   '+ ADD',
@@ -751,9 +826,9 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                               flex: 4,
                               child: OutlinedButton(
                                 style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFF0F172A),
-                                  side: const BorderSide(
-                                    color: Color(0xFF0F172A),
+                                  foregroundColor: context.textPrimary,
+                                  side: BorderSide(
+                                    color: context.accentPrimary,
                                     width: 1.5,
                                   ),
                                   minimumSize: const Size(0, 48),

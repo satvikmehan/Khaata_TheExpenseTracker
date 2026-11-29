@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme/app_colors.dart';
 
 class EmptyState extends StatelessWidget {
   final String title;
@@ -23,7 +24,7 @@ class EmptyState extends StatelessWidget {
             Icon(
               icon,
               size: 48.0,
-              color: Colors.grey.shade400,
+              color: context.textMuted,
             ),
             const SizedBox(height: 16.0),
             Text(
@@ -32,7 +33,7 @@ class EmptyState extends StatelessWidget {
               style: TextStyle(
                 fontSize: 16.0,
                 fontWeight: FontWeight.w600,
-                color: Colors.grey.shade700,
+                color: context.textPrimary,
               ),
             ),
             if (subtitle != null) ...[
@@ -42,7 +43,7 @@ class EmptyState extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13.0,
-                  color: Colors.grey.shade500,
+                  color: context.textSecondary,
                   height: 1.4,
                 ),
               ),

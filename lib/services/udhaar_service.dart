@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/udhaar_model.dart';
 import 'suggestion_service.dart';
@@ -409,6 +410,104 @@ class UdhaarService {
     return tx;
   }
 
+  Future<void> updateTransaction({
+    required String userId,
+    required String personId,
+    required UdhaarTransactionModel oldTransaction,
+    required String type, // '+' or '-'
+    required double amount,
+    required String note,
+    required DateTime date,
+  }) async {
+    final now = DateTime.now();
+    SuggestionService.instance.recordDescription(note);
+    final updatedTx = UdhaarTransactionModel(
+      id: oldTransaction.id,
+      personId: personId,
+      userId: userId,
+      type: type == '-' ? '-' : '+',
+      amount: amount.abs(),
+      note: note.trim(),
+      date: date,
+      createdAt: oldTransaction.createdAt,
+    );
+
+    final txList = _mockTxByPerson[personId] ?? [];
+    final updatedTxList = txList
+        .map((t) => t.id == oldTransaction.id ? updatedTx : t)
+        .toList()
+      ..sort((a, b) {
+        final dateComp = b.date.compareTo(a.date);
+        if (dateComp != 0) return dateComp;
+        return b.createdAt.compareTo(a.createdAt);
+      });
+    _mockTxByPerson[personId] = updatedTxList;
+
+    final newTotal = _calculateTotal(updatedTxList);
+    final personList = _mockPersonsByUser[userId] ?? [];
+    final pIdx = personList.indexWhere((p) => p.id == personId);
+    if (pIdx != -1) {
+      personList[pIdx] = personList[pIdx].copyWith(
+        total: newTotal,
+        updatedAt: now,
+      );
+      _mockPersonsByUser[userId] = List.from(personList);
+    }
+
+    _txStreamController.add(Map.from(_mockTxByPerson));
+    _personsStreamController.add(Map.from(_mockPersonsByUser));
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final personDoc = FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .collection('udhaar_persons')
+            .doc(personId);
+
+        await personDoc
+            .collection('transactions')
+            .doc(oldTransaction.id)
+            .update({
+          'type': updatedTx.type,
+          'amount': updatedTx.amount,
+          'note': updatedTx.note,
+          'date': Timestamp.fromDate(updatedTx.date),
+        });
+
+        final allDocs = await personDoc.collection('transactions').get();
+        final allTx = allDocs.docs
+            .map((d) => UdhaarTransactionModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) {
+            final dateComp = b.date.compareTo(a.date);
+            if (dateComp != 0) return dateComp;
+            return b.createdAt.compareTo(a.createdAt);
+          });
+
+        _mockTxByPerson[personId] = allTx;
+        final exactTotal = _calculateTotal(allTx);
+
+        final pList = _mockPersonsByUser[userId] ?? [];
+        final idx = pList.indexWhere((p) => p.id == personId);
+        if (idx != -1) {
+          pList[idx] = pList[idx].copyWith(total: exactTotal, updatedAt: now);
+          _mockPersonsByUser[userId] = List.from(pList);
+        }
+
+        _txStreamController.add(Map.from(_mockTxByPerson));
+        _personsStreamController.add(Map.from(_mockPersonsByUser));
+
+        await personDoc.update({
+          'total': exactTotal,
+          'updatedAt': Timestamp.fromDate(now),
+        });
+      } catch (e) {
+        debugPrint('Error updating udhaar transaction: $e');
+      }
+    }
+  }
+
   Future<void> deleteTransaction({
     required String userId,
     required String personId,
@@ -510,6 +609,185 @@ class UdhaarService {
         debugPrint('Error syncing udhaar person total: $e');
       }
     }
+  }
+
+  Future<List<UdhaarTransactionModel>> getTransactionsOnce(
+    String userId,
+    String personId,
+  ) async {
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .collection('udhaar_persons')
+            .doc(personId)
+            .collection('transactions')
+            .orderBy('date', descending: true)
+            .get();
+        final list = snapshot.docs
+            .map((d) => UdhaarTransactionModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) {
+            final dateComp = b.date.compareTo(a.date);
+            if (dateComp != 0) return dateComp;
+            return b.createdAt.compareTo(a.createdAt);
+          });
+        _mockTxByPerson[personId] = list;
+        return list;
+      } catch (e) {
+        debugPrint('Error loading udhaar transactions once: $e');
+      }
+    }
+
+    final cached = List<UdhaarTransactionModel>.from(_mockTxByPerson[personId] ?? []);
+    cached.sort((a, b) {
+      final dateComp = b.date.compareTo(a.date);
+      if (dateComp != 0) return dateComp;
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return cached;
+  }
+
+  static String _fmtNum(double amount) {
+    final absAmt = amount.abs();
+    return absAmt.truncateToDouble() == absAmt
+        ? absAmt.toInt().toString()
+        : absAmt.toStringAsFixed(2);
+  }
+
+  static String _fmtSigned(double amount) {
+    if (amount > 0.001) return '₹${_fmtNum(amount)}';
+    if (amount < -0.001) return '-₹${_fmtNum(amount)}';
+    return '₹0';
+  }
+
+  static ({double given, double received}) _sumTypes(Iterable<UdhaarTransactionModel> txs) {
+    double given = 0.0;
+    double received = 0.0;
+    for (final tx in txs) {
+      if (tx.type == '+') {
+        given += tx.amount;
+      } else {
+        received += tx.amount;
+      }
+    }
+    return (given: given, received: received);
+  }
+
+  static void _appendTxLines(
+    StringBuffer buffer,
+    List<UdhaarTransactionModel> txs,
+    DateFormat dateFmt, {
+    String indent = '',
+  }) {
+    for (final tx in txs) {
+      final sign = tx.type == '-' ? '-' : '+';
+      final notePart = tx.note.trim().isNotEmpty ? ' (${tx.note.trim()})' : '';
+      buffer.writeln('$indent• ${dateFmt.format(tx.date)} | $sign ₹${_fmtNum(tx.amount)}$notePart');
+    }
+  }
+
+  static String buildReadableStatement({
+    required Map<UdhaarPersonModel, List<UdhaarTransactionModel>> personTransactions,
+    required DateTime fromDate,
+    required DateTime tillDate,
+    bool isSinglePerson = false,
+  }) {
+    var start = DateTime(fromDate.year, fromDate.month, fromDate.day);
+    var end = DateTime(tillDate.year, tillDate.month, tillDate.day);
+    if (start.isAfter(end)) {
+      final tmp = start;
+      start = end;
+      end = tmp;
+    }
+
+    final dateFmt = DateFormat('dd MMM yyyy');
+    final periodStr = '${dateFmt.format(start)} to ${dateFmt.format(end)}';
+    final buffer = StringBuffer();
+
+    bool inRange(DateTime dt) {
+      final d = DateTime(dt.year, dt.month, dt.day);
+      return !d.isBefore(start) && !d.isAfter(end);
+    }
+
+    if (isSinglePerson && personTransactions.length == 1) {
+      final entry = personTransactions.entries.first;
+      final person = entry.key;
+      final filtered = entry.value.where((t) => inRange(t.date)).toList()
+        ..sort((a, b) => a.date.compareTo(b.date));
+
+      final periodSums = _sumTypes(filtered);
+      final overallSums = _sumTypes(entry.value);
+      final currentBal = entry.value.isNotEmpty
+          ? (overallSums.given - overallSums.received)
+          : person.total;
+
+      buffer.writeln('Udhaar Statement — ${person.name}');
+      buffer.writeln('Period: $periodStr');
+      buffer.writeln('────────────────────');
+
+      if (filtered.isEmpty) {
+        buffer.writeln('No transactions in this period.');
+      } else {
+        _appendTxLines(buffer, filtered, dateFmt);
+      }
+
+      buffer.writeln('────────────────────');
+      buffer.writeln('Given (+): ₹${_fmtNum(periodSums.given)}');
+      buffer.writeln('Received (-): ₹${_fmtNum(periodSums.received)}');
+      buffer.writeln('Period Net: ${_fmtSigned(periodSums.given - periodSums.received)}');
+      final balHint = currentBal > 0.001
+          ? 'You will get'
+          : (currentBal < -0.001 ? 'You owe' : 'Settled');
+      buffer.writeln('Current Total Balance: ${_fmtSigned(currentBal)} ($balHint)');
+      buffer.write('Shared via Khaata');
+      return buffer.toString();
+    }
+
+    buffer.writeln('Udhaar Statement (All Contacts)');
+    buffer.writeln('Period: $periodStr');
+    buffer.writeln('────────────────────');
+
+    int contactCount = 0;
+    int totalTxCount = 0;
+    double grandGiven = 0.0;
+    double grandReceived = 0.0;
+
+    for (final entry in personTransactions.entries) {
+      final person = entry.key;
+      final filtered = entry.value.where((t) => inRange(t.date)).toList()
+        ..sort((a, b) => a.date.compareTo(b.date));
+      if (filtered.isEmpty) continue;
+
+      contactCount++;
+      totalTxCount += filtered.length;
+
+      final periodSums = _sumTypes(filtered);
+      grandGiven += periodSums.given;
+      grandReceived += periodSums.received;
+
+      final overallSums = _sumTypes(entry.value);
+      final currentBal = entry.value.isNotEmpty
+          ? (overallSums.given - overallSums.received)
+          : person.total;
+
+      buffer.writeln('');
+      buffer.writeln('$contactCount. ${person.name} (Current Balance: ${_fmtSigned(currentBal)})');
+      _appendTxLines(buffer, filtered, dateFmt, indent: '  ');
+      buffer.writeln('  Given: ₹${_fmtNum(periodSums.given)} | Received: ₹${_fmtNum(periodSums.received)}');
+    }
+
+    if (contactCount == 0) {
+      buffer.writeln('No transactions found in this period.');
+    }
+
+    buffer.writeln('');
+    buffer.writeln('────────────────────');
+    buffer.writeln('Contacts: $contactCount | Entries: $totalTxCount');
+    buffer.writeln('Total Given (+): ₹${_fmtNum(grandGiven)} | Received (-): ₹${_fmtNum(grandReceived)}');
+    buffer.write('Shared via Khaata');
+    return buffer.toString();
   }
 
   double _calculateTotal(List<UdhaarTransactionModel> transactions) {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../models/group_model.dart';
 import '../../models/month_model.dart';
 import '../../services/expense_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/empty_state.dart';
 import 'month_detail_screen.dart';
 
@@ -13,7 +14,7 @@ class PreviousMonthsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.bgPage,
       appBar: AppBar(
         title: const Text('Archived Lists'),
       ),
@@ -105,9 +106,9 @@ class PreviousMonthsScreen extends StatelessWidget {
                         vertical: 14.0,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.bgSurface,
                         borderRadius: BorderRadius.circular(4.0),
-                        border: Border.all(color: Colors.grey.shade200),
+                        border: Border.all(color: context.borderSubtle),
                       ),
                       child: Row(
                         children: [
@@ -115,20 +116,20 @@ class PreviousMonthsScreen extends StatelessWidget {
                           Expanded(
                             child: Text(
                               month.displayTitle,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 15.0,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF0F172A),
+                                color: context.textPrimary,
                               ),
                             ),
                           ),
                           // Total e.g. "₹12,450"
                           Text(
                             month.formattedTotal,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 15.0,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                           ),
                           const SizedBox(width: 12.0),
@@ -139,23 +140,23 @@ class PreviousMonthsScreen extends StatelessWidget {
                               vertical: 2.0,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
+                              color: context.bgSubtle,
                               borderRadius: BorderRadius.circular(3.0),
-                              border: Border.all(color: Colors.grey.shade300),
+                              border: Border.all(color: context.borderStrong),
                             ),
-                            child: const Text(
+                            child: Text(
                               'Archived',
                               style: TextStyle(
                                 fontSize: 11.0,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF475569),
+                                color: context.textSecondary,
                               ),
                             ),
                           ),
                           const SizedBox(width: 4.0),
                           IconButton(
                             tooltip: 'Restore to Front Screen',
-                            icon: const Icon(Icons.unarchive_outlined, size: 20, color: Color(0xFF0F172A)),
+                            icon: Icon(Icons.unarchive_outlined, size: 20, color: context.textPrimary),
                             onPressed: () async {
                               final confirmed = await showDialog<bool>(
                                 context: context,

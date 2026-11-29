@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/auth_service.dart';
 import '../../services/group_service.dart';
+import '../../theme/app_colors.dart';
 import '../expense/expense_home_screen.dart';
 
 class CreateGroupScreen extends StatefulWidget {
@@ -66,7 +67,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       appBar: AppBar(
         title: const Text('Create Room'),
       ),
@@ -81,12 +82,12 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
+                    Text(
                       'Name your room',
                       style: TextStyle(
                         fontSize: 22.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                         letterSpacing: -0.5,
                       ),
                     ),
@@ -95,7 +96,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                       'An invite code will be automatically generated so other members can join.',
                       style: TextStyle(
                         fontSize: 14.0,
-                        color: Colors.grey.shade600,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 24.0),
@@ -105,14 +106,14 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                         padding: const EdgeInsets.all(12.0),
                         margin: const EdgeInsets.only(bottom: 20.0),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
+                          color: context.errorBannerBg,
                           borderRadius: BorderRadius.circular(6.0),
-                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                          border: Border.all(color: context.errorBannerBorder),
                         ),
                         child: Text(
                           _errorMessage!,
-                          style: const TextStyle(
-                            color: Color(0xFFDC2626),
+                          style: TextStyle(
+                            color: context.negativeText,
                             fontSize: 13.0,
                           ),
                         ),
@@ -124,7 +125,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                       style: TextStyle(
                         fontSize: 13.0,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade800,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 6.0),
@@ -153,22 +154,22 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                           style: TextStyle(
                             fontSize: 13.0,
                             fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade800,
+                            color: context.textSecondary,
                           ),
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
+                            color: context.bgSubtle,
                             borderRadius: BorderRadius.circular(4.0),
-                            border: Border.all(color: Colors.grey.shade300),
+                            border: Border.all(color: context.borderStrong),
                           ),
                           child: Text(
                             '$_maxMembers ${_maxMembers == 1 ? "member" : "members"}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13.0,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                           ),
                         ),
@@ -179,7 +180,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                       'Choose how many people can join this room (max 10 members)',
                       style: TextStyle(
                         fontSize: 12.0,
-                        color: Colors.grey.shade500,
+                        color: context.textMuted,
                       ),
                     ),
                     const SizedBox(height: 12.0),
@@ -191,7 +192,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                           key: const Key('decrease_members_btn'),
                           tooltip: 'Decrease',
                           icon: const Icon(Icons.remove_circle_outline, size: 26),
-                          color: _maxMembers > 1 ? const Color(0xFF0F172A) : Colors.grey.shade300,
+                          color: _maxMembers > 1 ? context.accentPrimary : context.borderStrong,
                           onPressed: _maxMembers > 1
                               ? () => setState(() => _maxMembers--)
                               : null,
@@ -199,11 +200,12 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                         Expanded(
                           child: SliderTheme(
                             data: SliderTheme.of(context).copyWith(
-                              activeTrackColor: const Color(0xFF0F172A),
-                              inactiveTrackColor: Colors.grey.shade200,
-                              thumbColor: const Color(0xFF0F172A),
-                              overlayColor: const Color(0xFF0F172A).withValues(alpha: 0.1),
-                              valueIndicatorColor: const Color(0xFF0F172A),
+                              activeTrackColor: context.accentPrimary,
+                              inactiveTrackColor: context.borderSubtle,
+                              thumbColor: context.accentPrimary,
+                              overlayColor: context.accentPrimary.withValues(alpha: 0.1),
+                              valueIndicatorColor: context.accentPrimary,
+                              valueIndicatorTextStyle: TextStyle(color: context.accentOnPrimary),
                               trackHeight: 4.0,
                             ),
                             child: Slider(
@@ -223,7 +225,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                           key: const Key('increase_members_btn'),
                           tooltip: 'Increase',
                           icon: const Icon(Icons.add_circle_outline, size: 26),
-                          color: _maxMembers < 10 ? const Color(0xFF0F172A) : Colors.grey.shade300,
+                          color: _maxMembers < 10 ? context.accentPrimary : context.borderStrong,
                           onPressed: _maxMembers < 10
                               ? () => setState(() => _maxMembers++)
                               : null,

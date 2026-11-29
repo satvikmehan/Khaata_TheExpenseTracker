@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../models/group_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/group_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/empty_state.dart';
 import '../expense/expense_home_screen.dart';
 
@@ -62,7 +63,7 @@ class ArchivedGroupsScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.bgPage,
       appBar: AppBar(
         title: const Text('Archived Groups'),
       ),
@@ -92,9 +93,9 @@ class ArchivedGroupsScreen extends StatelessWidget {
               final group = archived[index];
               return Container(
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.bgSurface,
                   borderRadius: BorderRadius.circular(4.0),
-                  border: Border.all(color: Colors.grey.shade200),
+                  border: Border.all(color: context.borderSubtle),
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(4.0),
@@ -115,25 +116,25 @@ class ArchivedGroupsScreen extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 group.name,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 17.0,
                                   fontWeight: FontWeight.w600,
-                                  color: Color(0xFF0F172A),
+                                  color: context.textPrimary,
                                 ),
                               ),
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
+                                color: context.bgSubtle,
                                 borderRadius: BorderRadius.circular(4.0),
                               ),
                               child: Text(
                                 '${group.members.length}/${group.maxMembers} ${group.maxMembers == 1 ? "member" : "members"}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11.0,
                                   fontWeight: FontWeight.w600,
-                                  color: Color(0xFF475569),
+                                  color: context.textSecondary,
                                 ),
                               ),
                             ),

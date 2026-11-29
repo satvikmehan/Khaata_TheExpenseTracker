@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme/app_colors.dart';
 
 class MonthlyTotal extends StatelessWidget {
   final String monthTitle; // e.g. "Expenses" or "Trip to Goa"
@@ -20,10 +21,10 @@ class MonthlyTotal extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 20.0, horizontal: 16.0),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
+        color: context.bgSurface,
         border: Border(
           bottom: BorderSide(
-            color: Colors.grey.shade300,
+            color: context.borderSubtle,
             width: 1.0,
           ),
         ),
@@ -44,7 +45,7 @@ class MonthlyTotal extends StatelessWidget {
                     fontSize: 14.0,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.8,
-                    color: Colors.grey.shade800,
+                    color: context.textSecondary,
                   ),
                 ),
               ),
@@ -56,17 +57,17 @@ class MonthlyTotal extends StatelessWidget {
                 fontSize: 13.0,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 1.2,
-                color: Colors.grey.shade600,
+                color: context.textSecondary,
               ),
             ),
           const SizedBox(height: 6.0),
           Text(
             formattedTotal,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 38.0,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.5,
-              color: Color(0xFF1E293B),
+              color: context.textPrimary,
             ),
           ),
           if (subtitle.isNotEmpty) ...[
@@ -77,7 +78,7 @@ class MonthlyTotal extends StatelessWidget {
                 fontSize: 11.0,
                 fontWeight: FontWeight.w600,
                 letterSpacing: 1.5,
-                color: Colors.grey.shade500,
+                color: context.textMuted,
               ),
             ),
           ],

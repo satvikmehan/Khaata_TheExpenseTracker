@@ -6,16 +6,16 @@ import '../../models/transaction_model.dart';
 import '../../models/udhaar_model.dart';
 import '../../models/unsettled_sms_model.dart';
 import '../../services/auth_service.dart';
-import '../../services/cash_service.dart';
 import '../../services/expense_service.dart';
 import '../../services/group_service.dart';
 import '../../services/sms_service.dart';
 import '../../services/splitwise_service.dart';
 import '../../services/suggestion_service.dart';
 import '../../services/udhaar_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
 
-enum _SettleDestination { group, udhaar, cash, splitwise }
+enum _SettleDestination { group, udhaar, splitwise }
 
 class SettleSmsSheet extends StatefulWidget {
   final UnsettledSmsModel entry;
@@ -46,9 +46,6 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
   String? _selectedPersonId;
   String _udhaarType = '+';
 
-  // Cash state
-  String _cashType = 'deposit';
-
   // Splitwise state
   String? _selectedSplitwiseId;
   String? _splitwisePaidBy;
@@ -70,7 +67,6 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
     // Smart defaults based on Debit vs Credit
     _groupTxType = e.isDebit ? 'expense' : 'withdrawal';
     _udhaarType = e.isDebit ? '+' : '-';
-    _cashType = e.isCredit ? 'deposit' : 'withdraw';
 
     final userId = AuthService.instance.currentUser?.id ?? '';
     final cachedGroups = GroupService.instance
@@ -80,6 +76,15 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
     if (cachedGroups.isNotEmpty) {
       _selectedGroupId = cachedGroups.first.id;
       _loadGroupTransactions(cachedGroups.first.id);
+    } else if (userId.isNotEmpty) {
+      GroupService.instance.getUserGroupsOnce(userId).then((fetched) {
+        if (!mounted) return;
+        final active = fetched.where((g) => !g.isArchivedFor(userId)).toList();
+        if (active.isNotEmpty) {
+          setState(() => _selectedGroupId = active.first.id);
+          _loadGroupTransactions(active.first.id);
+        }
+      });
     }
 
     final cachedPersons = UdhaarService.instance.getCachedPersons(userId);
@@ -291,25 +296,6 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
           summaryMsg = 'Added to Udhaar (${person.name})';
           break;
 
-        case _SettleDestination.cash:
-          final groupId = _selectedGroupId ?? (groups.isNotEmpty ? groups.first.id : null);
-          if (groupId == null) {
-            _showError('Create or join a group first');
-            setState(() => _isSaving = false);
-            return;
-          }
-          final group = groups.firstWhere((g) => g.id == groupId, orElse: () => groups.first);
-          await CashService.instance.addCashTransaction(
-            groupId: groupId,
-            type: _cashType,
-            amount: amount,
-            description: title,
-            date: _selectedDate,
-            createdBy: user.id,
-          );
-          summaryMsg = 'Added to ${group.name} Cash';
-          break;
-
         case _SettleDestination.splitwise:
           final swId = _selectedSplitwiseId ??
               (splitwiseGroups.isNotEmpty ? splitwiseGroups.first.id : null);
@@ -420,8 +406,8 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                                 padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
                                 decoration: BoxDecoration(
                                   color: widget.entry.isDebit
-                                      ? const Color(0xFFFEE2E2)
-                                      : const Color(0xFFDCFCE7),
+                                      ? context.negativeBg
+                                      : context.positiveBg,
                                   borderRadius: BorderRadius.circular(4.0),
                                 ),
                                 child: Text(
@@ -430,8 +416,8 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                                     fontSize: 11.0,
                                     fontWeight: FontWeight.w700,
                                     color: widget.entry.isDebit
-                                        ? const Color(0xFFDC2626)
-                                        : const Color(0xFF15803D),
+                                        ? context.negativeText
+                                        : context.positiveText,
                                   ),
                                 ),
                               ),
@@ -439,10 +425,10 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                               Expanded(
                                 child: Text(
                                   'Add Entry to App',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 17.0,
                                     fontWeight: FontWeight.w700,
-                                    color: Color(0xFF0F172A),
+                                    color: context.textPrimary,
                                   ),
                                 ),
                               ),
@@ -462,8 +448,6 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                                 _buildDestChip(_SettleDestination.group, 'Group', Icons.group_outlined),
                                 const SizedBox(width: 8.0),
                                 _buildDestChip(_SettleDestination.udhaar, 'Udhaar', Icons.menu_book_outlined),
-                                const SizedBox(width: 8.0),
-                                _buildDestChip(_SettleDestination.cash, 'Cash', Icons.payments_outlined),
                                 const SizedBox(width: 8.0),
                                 _buildDestChip(_SettleDestination.splitwise, 'Splitwise', Icons.call_split_rounded),
                               ],
@@ -507,8 +491,8 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                                   height: 48.0,
                                   padding: const EdgeInsets.symmetric(horizontal: 12.0),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFF8FAFC),
-                                    border: Border.all(color: Colors.grey.shade300),
+                                    color: context.bgPage,
+                                    border: Border.all(color: context.borderStrong),
                                     borderRadius: BorderRadius.circular(4.0),
                                   ),
                                   child: Row(
@@ -535,8 +519,6 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                             _buildGroupSection(groups),
                           if (_destination == _SettleDestination.udhaar)
                             _buildUdhaarSection(userId, persons),
-                          if (_destination == _SettleDestination.cash)
-                            _buildCashSection(groups),
                           if (_destination == _SettleDestination.splitwise)
                             _buildSplitwiseSection(splitwiseGroups),
 
@@ -580,18 +562,18 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
           Icon(
             icon,
             size: 16,
-            color: selected ? Colors.white : const Color(0xFF0F172A),
+            color: selected ? context.accentOnPrimary : context.textPrimary,
           ),
           const SizedBox(width: 6.0),
           Text(label),
         ],
       ),
-      selectedColor: const Color(0xFF0F172A),
-      backgroundColor: const Color(0xFFF1F5F9),
+      selectedColor: context.accentPrimary,
+      backgroundColor: context.bgSubtle,
       labelStyle: TextStyle(
         fontSize: 13.0,
         fontWeight: FontWeight.w600,
-        color: selected ? Colors.white : const Color(0xFF0F172A),
+        color: selected ? context.accentOnPrimary : context.textPrimary,
       ),
       onSelected: (_) => setState(() => _destination = dest),
     );
@@ -761,55 +743,6 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
     );
   }
 
-  Widget _buildCashSection(List<GroupModel> groups) {
-    if (groups.isEmpty) {
-      return const Text(
-        'No groups found. Create or join a group first.',
-        style: TextStyle(fontSize: 13.0, color: Color(0xFFDC2626)),
-      );
-    }
-
-    final currentGroupId = groups.any((g) => g.id == _selectedGroupId)
-        ? _selectedGroupId!
-        : groups.first.id;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DropdownButtonFormField<String>(
-          initialValue: currentGroupId,
-          decoration: const InputDecoration(labelText: 'Select Group Cash'),
-          items: groups
-              .map((g) => DropdownMenuItem(value: g.id, child: Text(g.name)))
-              .toList(),
-          onChanged: (val) => setState(() => _selectedGroupId = val),
-        ),
-        const SizedBox(height: 12.0),
-        Row(
-          children: [
-            Expanded(
-              child: _buildToggleBtn(
-                label: 'Deposit (+)',
-                selected: _cashType == 'deposit',
-                activeColor: const Color(0xFF15803D),
-                onTap: () => setState(() => _cashType = 'deposit'),
-              ),
-            ),
-            const SizedBox(width: 8.0),
-            Expanded(
-              child: _buildToggleBtn(
-                label: 'Withdraw (-)',
-                selected: _cashType == 'withdraw',
-                activeColor: const Color(0xFFDC2626),
-                onTap: () => setState(() => _cashType = 'withdraw'),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _buildSplitwiseSection(List<SplitwiseGroupModel> splitwiseGroups) {
     if (splitwiseGroups.isEmpty) {
       return const Text(
@@ -864,18 +797,21 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
     required String label,
     required bool selected,
     required VoidCallback onTap,
-    Color activeColor = const Color(0xFF0F172A),
+    Color? activeColor,
   }) {
+    final effectiveActive = activeColor ?? context.accentPrimary;
+    final fgSelected =
+        activeColor == null ? context.accentOnPrimary : Colors.white;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(4.0),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 11.0, horizontal: 8.0),
         decoration: BoxDecoration(
-          color: selected ? activeColor : const Color(0xFFF1F5F9),
+          color: selected ? effectiveActive : context.bgSubtle,
           borderRadius: BorderRadius.circular(4.0),
           border: Border.all(
-            color: selected ? activeColor : Colors.grey.shade300,
+            color: selected ? effectiveActive : context.borderStrong,
           ),
         ),
         child: Center(
@@ -884,7 +820,7 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
             style: TextStyle(
               fontSize: 13.0,
               fontWeight: FontWeight.w700,
-              color: selected ? Colors.white : Colors.grey.shade700,
+              color: selected ? fgSelected : context.textSecondary,
             ),
           ),
         ),

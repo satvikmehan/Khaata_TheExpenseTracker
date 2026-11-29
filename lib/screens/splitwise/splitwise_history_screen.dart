@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../models/splitwise_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/splitwise_service.dart';
+import '../../theme/app_colors.dart';
 import 'splitwise_group_screen.dart';
 
 class SplitwiseHistoryScreen extends StatelessWidget {
@@ -43,9 +44,9 @@ class SplitwiseHistoryScreen extends StatelessWidget {
   Widget _buildGroupCard(BuildContext context, SplitwiseGroupModel group) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgSurface,
         borderRadius: BorderRadius.circular(8.0),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: context.borderSubtle),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(8.0),
@@ -70,20 +71,20 @@ class SplitwiseHistoryScreen extends StatelessWidget {
                       children: [
                         Text(
                           group.name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 17.0,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: context.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 3.0),
                         Row(
                           children: [
-                            Icon(Icons.calendar_today_outlined, size: 13.0, color: Colors.grey.shade500),
+                            Icon(Icons.calendar_today_outlined, size: 13.0, color: context.textMuted),
                             const SizedBox(width: 4.0),
                             Text(
                               DateFormat('dd MMM yyyy').format(group.date),
-                              style: TextStyle(fontSize: 12.0, color: Colors.grey.shade600),
+                              style: TextStyle(fontSize: 12.0, color: context.textSecondary),
                             ),
                           ],
                         ),
@@ -93,15 +94,15 @@ class SplitwiseHistoryScreen extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
+                      color: context.bgSubtle,
                       borderRadius: BorderRadius.circular(4.0),
                     ),
-                    child: const Text(
+                    child: Text(
                       'COMPLETED',
                       style: TextStyle(
                         fontSize: 11.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF475569),
+                        color: context.textSecondary,
                       ),
                     ),
                   ),
@@ -122,10 +123,10 @@ class SplitwiseHistoryScreen extends StatelessWidget {
                   ),
                   Text(
                     'Total: ₹${_formatAmount(group.totalExpense)}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15.0,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
+                      color: context.textPrimary,
                     ),
                   ),
                 ],
@@ -154,7 +155,7 @@ class SplitwiseHistoryScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.bgPage,
       appBar: AppBar(
         title: const Text('Splitwise History'),
       ),
@@ -176,25 +177,25 @@ class SplitwiseHistoryScreen extends StatelessWidget {
                       width: 68,
                       height: 68,
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
+                        color: context.bgSubtle,
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
                         Icons.history_outlined,
                         size: 34,
-                        color: Colors.grey.shade500,
+                        color: context.textMuted,
                       ),
                     ),
                     const SizedBox(height: 16.0),
-                    const Text(
+                    Text(
                       'No Completed Parties Yet',
-                      style: TextStyle(fontSize: 17.0, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                      style: TextStyle(fontSize: 17.0, fontWeight: FontWeight.w700, color: context.textPrimary),
                     ),
                     const SizedBox(height: 8.0),
                     Text(
                       'When a party is finished, click "Done" inside the group to store it in History.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13.0, color: Colors.grey.shade600),
+                      style: TextStyle(fontSize: 13.0, color: context.textSecondary),
                     ),
                   ],
                 ),

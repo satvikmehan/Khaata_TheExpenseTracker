@@ -4,7 +4,10 @@ import '../../models/splitwise_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/splitwise_service.dart';
 import '../../services/suggestion_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
+import '../upi/receive_qr_screen.dart';
+import 'splitwise_transfer_sheet.dart';
 
 class SplitwiseGroupScreen extends StatefulWidget {
   final SplitwiseGroupModel group;
@@ -34,6 +37,280 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
     return absAmt.truncateToDouble() == absAmt
         ? absAmt.toInt().toString()
         : absAmt.toStringAsFixed(2);
+  }
+
+  void _openReceiveQr({
+    double? amount,
+    String? payerName,
+    String? note,
+    bool theyOwe = true,
+    bool allowGroupTransfer = false,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReceiveQrScreen(
+          initialAmount: amount,
+          initialNote: note ?? '${_group.name} Splitwise',
+          payerName: payerName,
+          showTransferShortcut: true,
+          suggestedTheyOwe: theyOwe,
+          allowGroupTransfer: allowGroupTransfer,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openTransferSheet({
+    double? amount,
+    String? personName,
+    bool theyOwe = true,
+    bool allowGroupTransfer = false,
+    String? note,
+  }) async {
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.bgSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14.0)),
+      ),
+      builder: (_) => SplitwiseTransferSheet(
+        initialAmount: amount,
+        initialNote: note ?? '${_group.name} Splitwise',
+        suggestedPersonName: personName,
+        suggestedTheyOwe: theyOwe,
+        allowGroupTransfer: allowGroupTransfer,
+      ),
+    );
+
+    if (result != null && result.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(result)));
+    }
+  }
+
+  void _showPersonBreakdownDialog({
+    required String person,
+    required ({double paid, double share, double net}) summary,
+    required List<SplitwiseExpenseModel> expenses,
+  }) {
+    final involvedExpenses = expenses.where((e) {
+      final involved = e.involvedMembers.isEmpty ? _group.members : e.involvedMembers;
+      return e.paidBy == person || involved.contains(person);
+    }).toList();
+
+    final isPositive = summary.net > 0.01;
+    final isNegative = summary.net < -0.01;
+    final formulaText = isPositive
+        ? 'Paid ₹${_formatAmount(summary.paid)} − Gets back ₹${_formatAmount(summary.net)} = Net spend ₹${_formatAmount(summary.share)}'
+        : (isNegative
+            ? 'Paid ₹${_formatAmount(summary.paid)} + Owes ₹${_formatAmount(summary.net.abs())} = Net spend ₹${_formatAmount(summary.share)}'
+            : 'Total share spent in party = ₹${_formatAmount(summary.share)}');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: context.accentPrimary,
+              child: Text(
+                person.isNotEmpty ? person[0].toUpperCase() : '?',
+                style: TextStyle(color: context.accentOnPrimary, fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+            ),
+            const SizedBox(width: 10.0),
+            Expanded(
+              child: Text(
+                person,
+                style: TextStyle(fontSize: 18.0, fontWeight: FontWeight.w700, color: ctx.textPrimary),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14.0),
+                  decoration: BoxDecoration(
+                    color: ctx.bgPage,
+                    borderRadius: BorderRadius.circular(8.0),
+                    border: Border.all(color: ctx.borderSubtle),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'NET AMOUNT SPENT IN PARTY',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.9,
+                          color: ctx.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 4.0),
+                      Text(
+                        '₹${_formatAmount(summary.share)}',
+                        key: const Key('person_breakdown_net_spend'),
+                        style: TextStyle(
+                          fontSize: 26.0,
+                          fontWeight: FontWeight.w800,
+                          color: ctx.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4.0),
+                      Text(
+                        formulaText,
+                        style: TextStyle(fontSize: 11.5, color: ctx.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12.0),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10.0),
+                        decoration: BoxDecoration(
+                          color: ctx.bgPage,
+                          borderRadius: BorderRadius.circular(6.0),
+                          border: Border.all(color: ctx.borderSubtle),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Paid Upfront',
+                              style: TextStyle(fontSize: 11.0, color: ctx.textMuted),
+                            ),
+                            const SizedBox(height: 2.0),
+                            Text(
+                              '₹${_formatAmount(summary.paid)}',
+                              style: TextStyle(
+                                fontSize: 15.0,
+                                fontWeight: FontWeight.w700,
+                                color: ctx.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8.0),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10.0),
+                        decoration: BoxDecoration(
+                          color: isPositive
+                              ? ctx.positiveBg
+                              : (isNegative ? ctx.negativeBg : ctx.bgPage),
+                          borderRadius: BorderRadius.circular(6.0),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isPositive ? 'Gets Back' : (isNegative ? 'Owes' : 'Settled'),
+                              style: TextStyle(
+                                fontSize: 11.0,
+                                fontWeight: FontWeight.w600,
+                                color: isPositive
+                                    ? ctx.positiveText
+                                    : (isNegative ? ctx.negativeText : ctx.textSecondary),
+                              ),
+                            ),
+                            const SizedBox(height: 2.0),
+                            Text(
+                              '₹${_formatAmount(summary.net.abs())}',
+                              style: TextStyle(
+                                fontSize: 15.0,
+                                fontWeight: FontWeight.w700,
+                                color: isPositive
+                                    ? ctx.positiveText
+                                    : (isNegative ? ctx.negativeText : ctx.textPrimary),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (involvedExpenses.isNotEmpty) ...[
+                  const SizedBox(height: 14.0),
+                  Text(
+                    'Expense Share Details',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: ctx.textSecondary),
+                  ),
+                  const SizedBox(height: 6.0),
+                  ...involvedExpenses.map((e) {
+                    final involved = e.involvedMembers.isEmpty ? _group.members : e.involvedMembers;
+                    final shareAmt = involved.contains(person) && involved.isNotEmpty
+                        ? e.amount / involved.length
+                        : 0.0;
+                    final paidHere = e.paidBy == person ? e.amount : 0.0;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4.0),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  e.description,
+                                  style: const TextStyle(fontSize: 13.0, fontWeight: FontWeight.w600),
+                                ),
+                                Text(
+                                  paidHere > 0
+                                      ? 'Paid ₹${_formatAmount(paidHere)} • Share ₹${_formatAmount(shareAmt)}'
+                                      : 'Paid by ${e.paidBy} • Share ₹${_formatAmount(shareAmt)}',
+                                  style: TextStyle(fontSize: 11.0, color: Colors.grey.shade600),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            '₹${_formatAmount(shareAmt)}',
+                            style: const TextStyle(fontSize: 13.0, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  double? _suggestedReceivableAmount(Map<String, double> balances) {
+    final userName = AuthService.instance.currentUser?.name.trim().toLowerCase() ?? '';
+    if (userName.isEmpty) return null;
+    for (final entry in balances.entries) {
+      if (entry.key.trim().toLowerCase() == userName && entry.value > 0.01) {
+        return entry.value;
+      }
+    }
+    return null;
   }
 
   Future<void> _showAddPeopleDialog({bool isInitial = false}) async {
@@ -215,7 +492,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16.0)),
       ),
@@ -244,10 +521,10 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                       children: [
                         Text(
                           isEdit ? 'Edit Expense' : 'Add Expense',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 18.0,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: ctx.textPrimary,
                           ),
                         ),
                         IconButton(
@@ -291,20 +568,21 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                     const SizedBox(height: 16.0),
 
                     // Paid By Selector
-                    const Text(
+                    Text(
                       'Paid by:',
-                      style: TextStyle(fontSize: 13.0, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                      style: TextStyle(fontSize: 13.0, fontWeight: FontWeight.w700, color: ctx.textPrimary),
                     ),
                     const SizedBox(height: 8.0),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12.0),
                       decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: ctx.borderStrong),
                         borderRadius: BorderRadius.circular(8.0),
                       ),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<String>(
                           value: selectedPayer,
+                          dropdownColor: ctx.bgSurface,
                           isExpanded: true,
                           items: members.map((m) {
                             return DropdownMenuItem<String>(
@@ -313,14 +591,14 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                 children: [
                                   CircleAvatar(
                                     radius: 12,
-                                    backgroundColor: Colors.blue.shade100,
+                                    backgroundColor: ctx.bgSubtle,
                                     child: Text(
                                       m.isNotEmpty ? m[0].toUpperCase() : '?',
-                                      style: TextStyle(fontSize: 11, color: Colors.blue.shade900),
+                                      style: TextStyle(fontSize: 11, color: ctx.textPrimary),
                                     ),
                                   ),
                                   const SizedBox(width: 8.0),
-                                  Text(m, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                  Text(m, style: TextStyle(fontWeight: FontWeight.w600, color: ctx.textPrimary)),
                                 ],
                               ),
                             );
@@ -341,9 +619,9 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
+                        Text(
                           'Who all involved:',
-                          style: TextStyle(fontSize: 13.0, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                          style: TextStyle(fontSize: 13.0, fontWeight: FontWeight.w700, color: ctx.textPrimary),
                         ),
                         TextButton(
                           onPressed: () {
@@ -364,7 +642,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                     ),
                     Container(
                       decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey.shade200),
+                        border: Border.all(color: ctx.borderSubtle),
                         borderRadius: BorderRadius.circular(8.0),
                       ),
                       child: Column(
@@ -372,9 +650,10 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                           final isChecked = selectedInvolved.contains(member);
                           return CheckboxListTile(
                             dense: true,
-                            title: Text(member, style: const TextStyle(fontSize: 14.0)),
+                            title: Text(member, style: TextStyle(fontSize: 14.0, color: ctx.textPrimary)),
                             value: isChecked,
-                            activeColor: const Color(0xFF0F172A),
+                            activeColor: ctx.accentPrimary,
+                            checkColor: ctx.accentOnPrimary,
                             onChanged: (bool? val) {
                               setModalState(() {
                                 if (val == true) {
@@ -395,12 +674,12 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                       Container(
                         padding: const EdgeInsets.all(10.0),
                         decoration: BoxDecoration(
-                          color: Colors.blue.shade50,
+                          color: ctx.isDarkMode ? const Color(0xFF1E3A5F) : Colors.blue.shade50,
                           borderRadius: BorderRadius.circular(8.0),
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.info_outline, size: 18, color: Colors.blue.shade700),
+                            Icon(Icons.info_outline, size: 18, color: ctx.isDarkMode ? const Color(0xFF7DD3FC) : Colors.blue.shade700),
                             const SizedBox(width: 8.0),
                             Expanded(
                               child: Text(
@@ -408,7 +687,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                 style: TextStyle(
                                   fontSize: 12.0,
                                   fontWeight: FontWeight.w600,
-                                  color: Colors.blue.shade900,
+                                  color: ctx.isDarkMode ? const Color(0xFFE0F2FE) : Colors.blue.shade900,
                                 ),
                               ),
                             ),
@@ -435,16 +714,16 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade300),
+                          border: Border.all(color: ctx.borderStrong),
                           borderRadius: BorderRadius.circular(8.0),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.calendar_today_outlined, size: 16.0, color: Color(0xFF0F172A)),
+                            Icon(Icons.calendar_today_outlined, size: 16.0, color: ctx.textPrimary),
                             const SizedBox(width: 10.0),
                             Text(
                               DateFormat('dd MMM yyyy').format(selectedDate),
-                              style: const TextStyle(fontSize: 14.0, fontWeight: FontWeight.w500),
+                              style: TextStyle(fontSize: 14.0, fontWeight: FontWeight.w500, color: ctx.textPrimary),
                             ),
                             const Spacer(),
                             Text(
@@ -452,7 +731,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                               style: TextStyle(
                                 fontSize: 12.0,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.blue.shade700,
+                                color: ctx.textSecondary,
                               ),
                             ),
                           ],
@@ -741,7 +1020,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
         _group = updatedGroup;
 
         return Scaffold(
-          backgroundColor: const Color(0xFFF8FAFC),
+          backgroundColor: context.bgPage,
           appBar: AppBar(
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -754,6 +1033,19 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
               ],
             ),
             actions: [
+              IconButton(
+                key: const Key('splitwise_appbar_qr_btn'),
+                tooltip: 'Share Receive QR',
+                icon: const Icon(Icons.qr_code_2_rounded, size: 21),
+                onPressed: () {
+                  final expenses = SplitwiseService.instance.getCachedExpenses(_group.id);
+                  final balances = SplitwiseService.instance.calculateNetBalances(
+                    members: _group.members,
+                    expenses: expenses,
+                  );
+                  _openReceiveQr(amount: _suggestedReceivableAmount(balances));
+                },
+              ),
               if (!_group.isDone)
                 IconButton(
                   tooltip: 'Add People',
@@ -780,8 +1072,8 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
             builder: (context, expenseSnapshot) {
               final expenses = expenseSnapshot.data ?? [];
 
-              // Calculate net balances for each person
-              final netBalances = SplitwiseService.instance.calculateNetBalances(
+              // Calculate paid, share (net spend), and settlement balances for each person
+              final memberSummaries = SplitwiseService.instance.calculateMemberSummaries(
                 members: _group.members,
                 expenses: expenses,
               );
@@ -804,7 +1096,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                   // Top Summary Banner
                   Container(
                     width: double.infinity,
-                    color: Colors.white,
+                    color: context.bgSurface,
                     padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -821,16 +1113,16 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                     fontSize: 11.0,
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: 1.0,
-                                    color: Colors.grey.shade500,
+                                    color: context.textMuted,
                                   ),
                                 ),
                                 const SizedBox(height: 4.0),
                                 Text(
                                   '₹${_formatAmount(totalSpent)}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 28.0,
                                     fontWeight: FontWeight.w800,
-                                    color: Color(0xFF0F172A),
+                                    color: context.textPrimary,
                                   ),
                                 ),
                               ],
@@ -838,7 +1130,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 4.0),
                               decoration: BoxDecoration(
-                                color: _group.isDone ? const Color(0xFFF1F5F9) : const Color(0xFFDCFCE7),
+                                color: _group.isDone ? context.bgSubtle : const Color(0xFFDCFCE7),
                                 borderRadius: BorderRadius.circular(6.0),
                               ),
                               child: Text(
@@ -846,7 +1138,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                 style: TextStyle(
                                   fontSize: 11.0,
                                   fontWeight: FontWeight.w700,
-                                  color: _group.isDone ? const Color(0xFF475569) : const Color(0xFF16A34A),
+                                  color: _group.isDone ? context.textSecondary : const Color(0xFF16A34A),
                                 ),
                               ),
                             ),
@@ -855,7 +1147,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                         const SizedBox(height: 12.0),
                         Text(
                           '${_group.members.length} People Present: ${_group.members.join(", ")}',
-                          style: TextStyle(fontSize: 12.0, color: Colors.grey.shade600),
+                          style: TextStyle(fontSize: 12.0, color: context.textMuted),
                         ),
                       ],
                     ),
@@ -869,13 +1161,13 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
+                        Text(
                           'Net Settlements',
-                          style: TextStyle(fontSize: 15.0, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                          style: TextStyle(fontSize: 15.0, fontWeight: FontWeight.w700, color: context.textPrimary),
                         ),
                         Text(
                           'Green = Receive | Red = Give',
-                          style: TextStyle(fontSize: 11.0, color: Colors.grey.shade500),
+                          style: TextStyle(fontSize: 11.0, color: context.textMuted),
                         ),
                       ],
                     ),
@@ -884,36 +1176,50 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                   Container(
                     margin: const EdgeInsets.symmetric(horizontal: 16.0),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: context.bgSurface,
                       borderRadius: BorderRadius.circular(8.0),
-                      border: Border.all(color: Colors.grey.shade200),
+                      border: Border.all(color: context.borderSubtle),
                     ),
                     child: ListView.separated(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: _group.members.length,
-                      separatorBuilder: (_, _) => Divider(height: 1, color: Colors.grey.shade100),
+                      separatorBuilder: (_, _) => Divider(height: 1, color: context.borderSubtle),
                       itemBuilder: (context, idx) {
                         final person = _group.members[idx];
-                        final net = netBalances[person] ?? 0.0;
+                        final summary = memberSummaries[person] ?? (paid: 0.0, share: 0.0, net: 0.0);
+                        final net = summary.net;
                         final isPositive = net > 0.01;
                         final isNegative = net < -0.01;
+                        final ownerName = currentUser.name.trim().toLowerCase();
+                        final isOwner = ownerName.isNotEmpty && person.trim().toLowerCase() == ownerName;
 
                         Color textColor;
                         String statusText;
                         if (isPositive) {
-                          textColor = const Color(0xFF16A34A); // Green to receive
+                          textColor = context.positiveStrong; // Green to receive
                           statusText = 'Gets back ₹${_formatAmount(net)}';
                         } else if (isNegative) {
-                          textColor = const Color(0xFFDC2626); // Red to give
+                          textColor = context.negativeText; // Red to give
                           statusText = 'Owes ₹${_formatAmount(net.abs())}';
                         } else {
-                          textColor = const Color(0xFF0F172A); // Black/settled
+                          textColor = context.textPrimary; // Neutral/settled
                           statusText = 'Settled (₹0)';
                         }
 
+                        final canTransferRow = isOwner
+                            ? (summary.share > 0.01 || net.abs() > 0.01)
+                            : (isNegative || isPositive);
+                        final transferAmount = isOwner
+                            ? (summary.share > 0.01 ? summary.share : net.abs())
+                            : net.abs();
+
                         return InkWell(
-                          onTap: _group.isDone ? null : () => _confirmRemovePerson(person, expenses),
+                          onTap: () => _showPersonBreakdownDialog(
+                            person: person,
+                            summary: summary,
+                            expenses: expenses,
+                          ),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
                             child: Row(
@@ -921,8 +1227,8 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                 CircleAvatar(
                                   radius: 16,
                                   backgroundColor: isPositive
-                                      ? const Color(0xFFDCFCE7)
-                                      : (isNegative ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9)),
+                                      ? context.positiveBg
+                                      : (isNegative ? context.negativeBg : context.bgSubtle),
                                   child: Text(
                                     person.isNotEmpty ? person[0].toUpperCase() : '?',
                                     style: TextStyle(
@@ -932,32 +1238,92 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 12.0),
+                                const SizedBox(width: 10.0),
                                 Expanded(
                                   child: Text(
                                     person,
-                                    style: const TextStyle(
-                                      fontSize: 15.0,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14.5,
                                       fontWeight: FontWeight.w600,
-                                      color: Color(0xFF0F172A),
+                                      color: context.textPrimary,
                                     ),
                                   ),
                                 ),
+                                const SizedBox(width: 6.0),
                                 Text(
                                   statusText,
                                   style: TextStyle(
-                                    fontSize: 14.0,
+                                    fontSize: 13.0,
                                     fontWeight: FontWeight.w700,
                                     color: textColor,
                                   ),
                                 ),
-                                if (!_group.isDone) ...[
+                                if (isNegative || isPositive) ...[
                                   const SizedBox(width: 6.0),
+                                  IconButton(
+                                    key: Key('splitwise_qr_$person'),
+                                    icon: Icon(
+                                      Icons.qr_code_2_rounded,
+                                      size: 18,
+                                      color: context.textPrimary,
+                                    ),
+                                    tooltip: 'Share Receive QR for $person',
+                                    style: IconButton.styleFrom(
+                                      padding: const EdgeInsets.all(4.0),
+                                      minimumSize: const Size(28, 28),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () => _openReceiveQr(
+                                      amount: net.abs(),
+                                      payerName: isNegative ? person : null,
+                                      note: isNegative
+                                          ? '${_group.name} - $person'
+                                          : '${_group.name} Splitwise',
+                                      theyOwe: isNegative,
+                                      allowGroupTransfer: isOwner,
+                                    ),
+                                  ),
+                                ],
+                                if (canTransferRow) ...[
+                                  const SizedBox(width: 2.0),
+                                  IconButton(
+                                    key: Key('splitwise_transfer_$person'),
+                                    icon: Icon(
+                                      Icons.drive_file_move_outlined,
+                                      size: 18,
+                                      color: context.textPrimary,
+                                    ),
+                                    tooltip: isOwner
+                                        ? 'Transfer net spend to Group'
+                                        : 'Transfer $person amount to Udhaar',
+                                    style: IconButton.styleFrom(
+                                      padding: const EdgeInsets.all(4.0),
+                                      minimumSize: const Size(28, 28),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () => _openTransferSheet(
+                                      amount: transferAmount,
+                                      personName: person,
+                                      theyOwe: isNegative,
+                                      allowGroupTransfer: isOwner,
+                                      note: isOwner
+                                          ? _group.name
+                                          : '${_group.name} - $person',
+                                    ),
+                                  ),
+                                ],
+                                if (!_group.isDone) ...[
+                                  const SizedBox(width: 2.0),
                                   IconButton(
                                     icon: const Icon(Icons.close, size: 16, color: Color(0xFF94A3B8)),
                                     tooltip: 'Remove $person',
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
+                                    style: IconButton.styleFrom(
+                                      padding: const EdgeInsets.all(4.0),
+                                      minimumSize: const Size(26, 26),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
                                     onPressed: () => _confirmRemovePerson(person, expenses),
                                   ),
                                 ],
@@ -977,13 +1343,13 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
+                        Text(
                           'Expenses Breakdown',
-                          style: TextStyle(fontSize: 15.0, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                          style: TextStyle(fontSize: 15.0, fontWeight: FontWeight.w700, color: context.textPrimary),
                         ),
                         Text(
                           '${expenses.length} entries',
-                          style: TextStyle(fontSize: 12.0, color: Colors.grey.shade500),
+                          style: TextStyle(fontSize: 12.0, color: context.textMuted),
                         ),
                       ],
                     ),
@@ -995,13 +1361,13 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                       margin: const EdgeInsets.all(16.0),
                       padding: const EdgeInsets.all(28.0),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: context.bgSurface,
                         borderRadius: BorderRadius.circular(8.0),
-                        border: Border.all(color: Colors.grey.shade200),
+                        border: Border.all(color: context.borderSubtle),
                       ),
                       child: Column(
                         children: [
-                          Icon(Icons.receipt_long_outlined, size: 40, color: Colors.grey.shade400),
+                          Icon(Icons.receipt_long_outlined, size: 40, color: context.textMuted),
                           const SizedBox(height: 10.0),
                           const Text(
                             'No expenses added yet',
@@ -1013,7 +1379,7 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                 ? 'No expenses recorded for this party.'
                                 : 'Click "+ Add Expense" at the bottom right to record who paid and who was involved.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12.0, color: Colors.grey.shade500),
+                            style: TextStyle(fontSize: 12.0, color: context.textMuted),
                           ),
                         ],
                       ),
@@ -1029,9 +1395,9 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                         final expense = expenses[index];
                         return Container(
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: context.bgSurface,
                             borderRadius: BorderRadius.circular(8.0),
-                            border: Border.all(color: Colors.grey.shade200),
+                            border: Border.all(color: context.borderSubtle),
                           ),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(8.0),
@@ -1044,10 +1410,10 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                     width: 36,
                                     height: 36,
                                     decoration: BoxDecoration(
-                                      color: Colors.blue.shade50,
+                                      color: context.isDarkMode ? const Color(0xFF1E3A5F) : Colors.blue.shade50,
                                       shape: BoxShape.circle,
                                     ),
-                                    child: Icon(Icons.receipt_outlined, size: 18, color: Colors.blue.shade700),
+                                    child: Icon(Icons.receipt_outlined, size: 18, color: Colors.blue.shade400),
                                   ),
                                   const SizedBox(width: 12.0),
                                   Expanded(
@@ -1056,31 +1422,31 @@ class _SplitwiseGroupScreenState extends State<SplitwiseGroupScreen> {
                                       children: [
                                         Text(
                                           expense.description,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 14.0,
                                             fontWeight: FontWeight.w700,
-                                            color: Color(0xFF0F172A),
+                                            color: context.textPrimary,
                                           ),
                                         ),
                                         const SizedBox(height: 3.0),
                                         Text(
                                           'Paid by ${expense.paidBy} • For ${expense.involvedMembers.join(", ")}',
-                                          style: TextStyle(fontSize: 11.0, color: Colors.grey.shade600),
+                                          style: TextStyle(fontSize: 11.0, color: context.textMuted),
                                         ),
                                         const SizedBox(height: 2.0),
                                         Text(
                                           DateFormat('dd MMM yyyy').format(expense.date),
-                                          style: TextStyle(fontSize: 11.0, color: Colors.grey.shade400),
+                                          style: TextStyle(fontSize: 11.0, color: context.textMuted),
                                         ),
                                       ],
                                     ),
                                   ),
                                   Text(
                                     '₹${_formatAmount(expense.amount)}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 15.0,
                                       fontWeight: FontWeight.w800,
-                                      color: Color(0xFF0F172A),
+                                      color: context.textPrimary,
                                     ),
                                   ),
                                   if (!_group.isDone) ...[

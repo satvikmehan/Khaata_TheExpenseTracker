@@ -4,6 +4,7 @@ import '../../models/splitwise_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/splitwise_service.dart';
 import '../../services/suggestion_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
 import 'splitwise_group_screen.dart';
 import 'splitwise_history_screen.dart';
@@ -33,7 +34,7 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16.0)),
       ),
@@ -56,12 +57,12 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
+                        Text(
                           'New Splitwise Group',
                           style: TextStyle(
                             fontSize: 18.0,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: ctx.textPrimary,
                           ),
                         ),
                         IconButton(
@@ -86,9 +87,9 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                     const SizedBox(height: 14.0),
 
                     // Date selector (defaults to today)
-                    const Text(
+                    Text(
                       'Date (Default: Today)',
-                      style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                      style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: ctx.textSecondary),
                     ),
                     const SizedBox(height: 6.0),
                     InkWell(
@@ -108,16 +109,16 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade300),
+                          border: Border.all(color: ctx.borderStrong),
                           borderRadius: BorderRadius.circular(8.0),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.calendar_today_outlined, size: 16.0, color: Color(0xFF0F172A)),
+                            Icon(Icons.calendar_today_outlined, size: 16.0, color: ctx.textPrimary),
                             const SizedBox(width: 10.0),
                             Text(
                               DateFormat('dd MMM yyyy').format(selectedDate),
-                              style: const TextStyle(fontSize: 14.0, fontWeight: FontWeight.w600),
+                              style: TextStyle(fontSize: 14.0, fontWeight: FontWeight.w600, color: ctx.textPrimary),
                             ),
                             const Spacer(),
                             Text(
@@ -125,7 +126,7 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                               style: TextStyle(
                                 fontSize: 12.0,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.blue.shade700,
+                                color: ctx.textSecondary,
                               ),
                             ),
                           ],
@@ -135,9 +136,9 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                     const SizedBox(height: 14.0),
 
                     // People present input
-                    const Text(
+                    Text(
                       'People Present in this Party:',
-                      style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                      style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: ctx.textSecondary),
                     ),
                     const SizedBox(height: 6.0),
                     Row(
@@ -287,9 +288,9 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
   Widget _buildGroupCard(SplitwiseGroupModel group) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgSurface,
         borderRadius: BorderRadius.circular(8.0),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: context.borderSubtle),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(8.0),
@@ -314,20 +315,20 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                       children: [
                         Text(
                           group.name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 17.0,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: context.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 3.0),
                         Row(
                           children: [
-                            Icon(Icons.calendar_today_outlined, size: 13.0, color: Colors.grey.shade500),
+                            Icon(Icons.calendar_today_outlined, size: 13.0, color: context.textMuted),
                             const SizedBox(width: 4.0),
                             Text(
                               DateFormat('dd MMM yyyy').format(group.date),
-                              style: TextStyle(fontSize: 12.0, color: Colors.grey.shade600),
+                              style: TextStyle(fontSize: 12.0, color: context.textMuted),
                             ),
                           ],
                         ),
@@ -337,7 +338,7 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
                     decoration: BoxDecoration(
-                      color: group.isDone ? const Color(0xFFF1F5F9) : const Color(0xFFDCFCE7),
+                      color: group.isDone ? context.bgSubtle : const Color(0xFFDCFCE7),
                       borderRadius: BorderRadius.circular(4.0),
                     ),
                     child: Text(
@@ -345,13 +346,13 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                       style: TextStyle(
                         fontSize: 11.0,
                         fontWeight: FontWeight.w700,
-                        color: group.isDone ? const Color(0xFF475569) : const Color(0xFF16A34A),
+                        color: group.isDone ? context.textSecondary : const Color(0xFF16A34A),
                       ),
                     ),
                   ),
                   const SizedBox(width: 4.0),
                   IconButton(
-                    icon: Icon(Icons.delete_outline, size: 18, color: Colors.grey.shade400),
+                    icon: Icon(Icons.delete_outline, size: 18, color: context.textMuted),
                     onPressed: () => _confirmDeleteGroup(group),
                   ),
                 ],
@@ -362,14 +363,14 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                 children: [
                   Text(
                     '${group.members.length} people present',
-                    style: TextStyle(fontSize: 12.0, color: Colors.grey.shade600),
+                    style: TextStyle(fontSize: 12.0, color: context.textMuted),
                   ),
                   Text(
                     'Total: ₹${_formatAmount(group.totalExpense)}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15.0,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
+                      color: context.textPrimary,
                     ),
                   ),
                 ],
@@ -412,9 +413,9 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
                 ),
               ),
               const SizedBox(height: 16.0),
-              const Text(
+              Text(
                 'No Active Splitwise Groups',
-                style: TextStyle(fontSize: 17.0, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                style: TextStyle(fontSize: 17.0, fontWeight: FontWeight.w700, color: context.textPrimary),
               ),
               const SizedBox(height: 8.0),
               Text(
@@ -446,7 +447,7 @@ class _SplitwiseHomeScreenState extends State<SplitwiseHomeScreen> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.bgPage,
       appBar: AppBar(
         title: const Text('Splitwise'),
         actions: [

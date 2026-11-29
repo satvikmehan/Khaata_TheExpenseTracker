@@ -245,6 +245,52 @@ class ExpenseService {
     return list;
   }
 
+  /// Fetch all transactions across active and archived/completed months of a group.
+  Future<List<TransactionModel>> getAllGroupTransactionsOnce(String groupId) async {
+    final Map<String, TransactionModel> byId = {};
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final monthsSnap = await FirebaseFirestore.instance
+            .collection('groups')
+            .doc(groupId)
+            .collection('months')
+            .get();
+        for (final monthDoc in monthsSnap.docs) {
+          final txSnap = await monthDoc.reference
+              .collection('transactions')
+              .orderBy('date', descending: true)
+              .get();
+          for (final doc in txSnap.docs) {
+            byId[doc.id] = TransactionModel.fromMap(doc.id, doc.data());
+          }
+        }
+        final remoteList = byId.values.toList()
+          ..sort((a, b) {
+            final d = b.date.compareTo(a.date);
+            return d != 0 ? d : b.createdAt.compareTo(a.createdAt);
+          });
+        return remoteList;
+      } catch (_) {}
+    }
+
+    final prefix = '${groupId}_';
+    for (final entry in _mockTransactions.entries) {
+      if (entry.key.startsWith(prefix)) {
+        for (final tx in entry.value) {
+          byId[tx.id] = tx;
+        }
+      }
+    }
+
+    final list = byId.values.toList()
+      ..sort((a, b) {
+        final d = b.date.compareTo(a.date);
+        return d != 0 ? d : b.createdAt.compareTo(a.createdAt);
+      });
+    return list;
+  }
+
   // Add transaction and update monthly total
   Future<void> addTransaction({
     required String groupId,

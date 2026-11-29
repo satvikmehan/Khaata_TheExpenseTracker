@@ -62,6 +62,10 @@ class SmsService {
   SharedPreferences? _prefs;
   StreamSubscription<dynamic>? _liveSub;
   String? _activeListeningUserId;
+  Future<void>? _ingestTail;
+  bool _sameTimeDedupEnabled = true;
+
+  bool get sameTimeDedupEnabled => _sameTimeDedupEnabled;
 
   final Map<String, List<UnsettledSmsModel>> _unsettledByUser = {};
   final Map<String, Set<String>> _processedIdsByUser = {};
@@ -74,22 +78,37 @@ class SmsService {
   Future<void> initialize() async {
     try {
       _prefs ??= await SharedPreferences.getInstance();
+      _sameTimeDedupEnabled = _prefs?.getBool(_sameTimeDedupKey) ?? true;
     } catch (e) {
       debugPrint('SharedPreferences init note in SmsService: $e');
     }
   }
 
   void clearMockData() {
+    _ingestTail = null;
+    _sameTimeDedupEnabled = true;
     _unsettledByUser.clear();
     _processedIdsByUser.clear();
     _recentSignaturesByUser.clear();
     _unsettledStreamController.add({});
   }
 
+  Future<void> setSameTimeDedupEnabled(bool enabled, {String? userId}) async {
+    _sameTimeDedupEnabled = enabled;
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      await _prefs?.setBool(_sameTimeDedupKey, enabled);
+    } catch (_) {}
+    if (enabled && userId != null && userId.isNotEmpty) {
+      await deduplicateStoredEntries(userId);
+    }
+  }
+
   String _unsettledStorageKey(String userId) => 'unsettled_sms_list_$userId';
   String _processedStorageKey(String userId) => 'processed_sms_ids_$userId';
   String _signaturesStorageKey(String userId) => 'recent_tx_sigs_$userId';
   String _lastSyncKey(String userId) => 'sms_last_sync_ms_$userId';
+  static const String _sameTimeDedupKey = 'sms_same_time_dedup_enabled';
 
   void _ensureUserLoaded(String userId) {
     if (_unsettledByUser.containsKey(userId)) return;
@@ -113,7 +132,13 @@ class SmsService {
     }
 
     final rawProcessed = _prefs?.getStringList(_processedStorageKey(userId)) ?? [];
-    _processedIdsByUser[userId] = rawProcessed.toSet();
+    final processedSet = rawProcessed.toSet();
+    _processedIdsByUser[userId] = processedSet;
+
+    if (_sameTimeDedupEnabled && (_unsettledByUser[userId]?.length ?? 0) > 1) {
+      final collapseResult = _collapseDuplicates(_unsettledByUser[userId]!, processedSet);
+      _unsettledByUser[userId] = collapseResult.kept;
+    }
 
     final rawSigs = _prefs?.getString(_signaturesStorageKey(userId));
     if (rawSigs != null && rawSigs.isNotEmpty) {
@@ -139,16 +164,16 @@ class SmsService {
         jsonEncode(list.map((e) => e.toJsonMap()).toList()),
       );
       final processed = _processedIdsByUser[userId] ?? <String>{};
-      final bounded = processed.length > 500
-          ? processed.skip(processed.length - 500).toList()
+      final bounded = processed.length > 2000
+          ? processed.skip(processed.length - 2000).toList()
           : processed.toList();
       await _prefs?.setStringList(_processedStorageKey(userId), bounded);
 
       final sigs = _recentSignaturesByUser[userId] ?? [];
       final cutoffMs = DateTime.now().subtract(const Duration(days: 30)).millisecondsSinceEpoch;
       final recentSigs = sigs.where((s) => s.dateMs >= cutoffMs).toList();
-      final boundedSigs = recentSigs.length > 300
-          ? recentSigs.sublist(recentSigs.length - 300)
+      final boundedSigs = recentSigs.length > 500
+          ? recentSigs.sublist(recentSigs.length - 500)
           : recentSigs;
       _recentSignaturesByUser[userId] = boundedSigs;
       await _prefs?.setString(
@@ -180,11 +205,20 @@ class SmsService {
               .map((doc) => UnsettledSmsModel.fromMap(doc.id, doc.data()))
               .toList();
           final processed = _processedIdsByUser[userId] ?? <String>{};
-          final filtered = remote.where((item) => !processed.contains(item.id)).toList()
+          final rawFiltered = remote.where((item) => !processed.contains(item.id)).toList()
             ..sort((a, b) => b.date.compareTo(a.date));
-          _unsettledByUser[userId] = filtered;
+          final deduped = <UnsettledSmsModel>[];
+          final seenSigs = <_TxSignature>[];
+          for (final item in rawFiltered) {
+            final sig = _signatureFromModel(item);
+            if (!seenSigs.any((s) => _isDuplicateSignature(s, sig))) {
+              seenSigs.add(sig);
+              deduped.add(item);
+            }
+          }
+          _unsettledByUser[userId] = deduped;
           _saveLocalState(userId);
-          return filtered;
+          return deduped;
         }).handleError((e) {
           debugPrint('Unsettled SMS stream error (using cache): $e');
           return getCachedUnsettled(userId);
@@ -226,16 +260,21 @@ class SmsService {
     _ensureUserLoaded(userId);
 
     if (!isSmsSupportedPlatform) return;
+
+    _attachLiveListener();
+    await consumePendingBackgroundSms(userId);
+
     final permitted = await hasSmsPermission();
-    if (!permitted) return;
+    final notifEnabled = await isNotificationAccessEnabled();
+    if (!permitted && !notifEnabled) return;
 
     if (await isBackgroundServiceEnabled()) {
       await startBackgroundService();
     }
 
-    _attachLiveListener();
-    await consumePendingBackgroundSms(userId);
-    await scanRecentSms(userId);
+    if (permitted) {
+      await scanRecentSms(userId);
+    }
   }
 
   Future<bool> isBackgroundServiceEnabled() async {
@@ -283,6 +322,24 @@ class SmsService {
     } catch (_) {}
   }
 
+  Future<bool> isNotificationAccessEnabled() async {
+    if (!isSmsSupportedPlatform) return false;
+    try {
+      final enabled =
+          await _methodChannel.invokeMethod<bool>('isNotificationAccessEnabled');
+      return enabled ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openNotificationAccessSettings() async {
+    if (!isSmsSupportedPlatform) return;
+    try {
+      await _methodChannel.invokeMethod<bool>('openNotificationAccessSettings');
+    } catch (_) {}
+  }
+
   Future<int> consumePendingBackgroundSms(String userId) async {
     if (!isSmsSupportedPlatform) return 0;
     int addedCount = 0;
@@ -293,19 +350,21 @@ class SmsService {
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         for (final item in rawList) {
           if (item is Map) {
-            final added = await ingestRawSms(
+            final source = item['source']?.toString() ?? 'sms';
+            final added = await ingestRawMessage(
               userId: userId,
+              source: source,
               sender: item['sender']?.toString() ?? '',
               body: item['body']?.toString() ?? '',
               timestampMs: (item['timestampMs'] as num?)?.toInt() ?? nowMs,
-              smsId: item['smsId']?.toString() ?? '',
+              externalId: item['smsId']?.toString() ?? '',
             );
             if (added) addedCount++;
           }
         }
       }
     } catch (e) {
-      debugPrint('Error consuming pending background SMS: $e');
+      debugPrint('Error consuming pending background alerts: $e');
     }
     return addedCount;
   }
@@ -317,13 +376,14 @@ class SmsService {
         (event) {
           final uid = _activeListeningUserId;
           if (uid != null && event is Map) {
-            ingestRawSms(
+            ingestRawMessage(
               userId: uid,
+              source: event['source']?.toString() ?? 'sms',
               sender: event['sender']?.toString() ?? '',
               body: event['body']?.toString() ?? '',
               timestampMs: (event['timestampMs'] as num?)?.toInt() ??
                   DateTime.now().millisecondsSinceEpoch,
-              smsId: event['smsId']?.toString() ?? '',
+              externalId: event['smsId']?.toString() ?? '',
             );
           }
         },
@@ -436,20 +496,131 @@ class SmsService {
       'credit',
       'alert',
       'alerts',
+      'instaalerts',
+      'instalerts',
       'noreply',
       'info',
       'upi',
       'hdfc',
+      'hdfcbk',
       'icici',
+      'icicib',
       'sbi',
+      'sbiinb',
       'axis',
+      'axisbk',
       'kotak',
+      'kotakb',
+      'paytm',
+      'gpay',
+      'google',
+      'phonepe',
+      'bhim',
+      'gmail',
+      'outlook',
+      'notification',
+      'transaction',
+      'payment',
+      'debited',
+      'credited',
+      'account',
+      'card',
+      'ltd',
+      'pvt',
+      'limited',
+      'india',
+      'dear',
+      'customer',
+      'your',
     };
     return party
         .toLowerCase()
         .split(RegExp(r'[^a-z0-9]+'))
-        .where((t) => t.length >= 3 && !generic.contains(t))
+        .where(
+          (t) =>
+              t.length >= 3 &&
+              !generic.contains(t) &&
+              !RegExp(r'^\d+$').hasMatch(t),
+        )
         .toSet();
+  }
+
+  int _entryRichnessScore(UnsettledSmsModel item) {
+    int score = 0;
+    if (item.source == 'email') score += 2;
+    if (item.refId.isNotEmpty) score += 3;
+    if (_partyTokens(item.merchantOrParty).isNotEmpty) score += 4;
+    return score;
+  }
+
+  ({List<UnsettledSmsModel> kept, List<String> droppedIds}) _collapseDuplicates(
+    List<UnsettledSmsModel> list,
+    Set<String> processed,
+  ) {
+    final sorted = List<UnsettledSmsModel>.from(list)
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final kept = <UnsettledSmsModel>[];
+    final droppedIds = <String>[];
+
+    for (final item in sorted) {
+      final itemSig = _signatureFromModel(item);
+      final dupIdx = kept.indexWhere((k) => _isDuplicateSignature(_signatureFromModel(k), itemSig));
+      if (dupIdx == -1) {
+        kept.add(item);
+      } else {
+        final existing = kept[dupIdx];
+        if (_entryRichnessScore(item) > _entryRichnessScore(existing)) {
+          kept[dupIdx] = item;
+          processed.add(existing.id);
+          droppedIds.add(existing.id);
+        } else {
+          processed.add(item.id);
+          droppedIds.add(item.id);
+        }
+      }
+    }
+    return (kept: kept, droppedIds: droppedIds);
+  }
+
+  Future<void> deduplicateStoredEntries(String userId) async {
+    _ensureUserLoaded(userId);
+    final list = List<UnsettledSmsModel>.from(_unsettledByUser[userId] ?? []);
+    if (list.length < 2) return;
+
+    final processed = _processedIdsByUser.putIfAbsent(userId, () => <String>{});
+    final res = _collapseDuplicates(list, processed);
+
+    if (res.droppedIds.isNotEmpty) {
+      _unsettledByUser[userId] = res.kept;
+      await _saveLocalState(userId);
+      _unsettledStreamController.add(Map.from(_unsettledByUser));
+
+      if (Firebase.apps.isNotEmpty) {
+        for (final dropId in res.droppedIds) {
+          try {
+            await FirebaseFirestore.instance
+                .collection('users')
+                .doc(userId)
+                .collection('unsettled_sms')
+                .doc(dropId)
+                .delete();
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  _TxSignature _signatureFromModel(UnsettledSmsModel model) {
+    return _TxSignature(
+      id: model.id,
+      source: model.source,
+      type: model.type,
+      amount: model.amount,
+      dateMs: model.date.millisecondsSinceEpoch,
+      accountDigits: _extractDigits(model.accountHint),
+      party: model.merchantOrParty,
+      refId: model.refId,
+    );
   }
 
   bool _isDuplicateSignature(_TxSignature existing, _TxSignature candidate) {
@@ -457,45 +628,78 @@ class SmsService {
     if (existing.type != candidate.type) return false;
     if ((existing.amount - candidate.amount).abs() >= 0.01) return false;
 
-    // If both have a transaction/UPI reference ID, rely on exact ref match
+    // 1. If both have a transaction/UPI reference ID, rely on exact ref match
     if (existing.refId.isNotEmpty && candidate.refId.isNotEmpty) {
       return existing.refId == candidate.refId;
     }
 
-    // Cross-channel (SMS <-> Email) deduplication
-    if (existing.source != candidate.source) {
-      final timeDiffMs = (existing.dateMs - candidate.dateMs).abs();
+    final timeDiffMs = (existing.dateMs - candidate.dateMs).abs();
 
-      // Within 15 minutes with same amount & type
-      if (timeDiffMs <= const Duration(minutes: 15).inMilliseconds) {
-        // If both specify account digits and they differ (e.g. 1234 vs 5678), keep both
-        if (existing.accountDigits.isNotEmpty &&
-            candidate.accountDigits.isNotEmpty &&
-            existing.accountDigits != candidate.accountDigits) {
-          return false;
-        }
+    // 2. Same-channel near-duplicate guard (e.g., live SMS broadcast + inbox scan
+    //    falling across a 5-second bucket boundary, or notification update)
+    if (existing.source == candidate.source) {
+      if (timeDiffMs <= const Duration(minutes: 2).inMilliseconds) {
+        final acctCompatible = existing.accountDigits.isEmpty ||
+            candidate.accountDigits.isEmpty ||
+            existing.accountDigits == candidate.accountDigits;
+        if (!acctCompatible) return false;
 
-        // If both have specific merchant tokens that clearly conflict, keep both
         final aTokens = _partyTokens(existing.party);
         final bTokens = _partyTokens(candidate.party);
-        if (aTokens.isNotEmpty &&
-            bTokens.isNotEmpty &&
-            aTokens.intersection(bTokens).isEmpty) {
-          return false;
+        if (aTokens.isEmpty ||
+            bTokens.isEmpty ||
+            aTokens.intersection(bTokens).isNotEmpty) {
+          return true;
         }
+      }
+      return false;
+    }
+
+    // 3. Cross-channel deduplication (SMS <-> Email <-> Notification)
+    //    Within 20 minutes with same amount & type
+    if (timeDiffMs <= const Duration(minutes: 20).inMilliseconds) {
+      // If both specify account digits and they differ (e.g. 1234 vs 5678), keep both
+      if (existing.accountDigits.isEmpty == false &&
+          candidate.accountDigits.isEmpty == false &&
+          existing.accountDigits != candidate.accountDigits) {
+        return false;
+      }
+
+      // Notification backup acts strictly as a fallback when SMS/Mail missed it:
+      // if either side is 'notification', match aggressively within 20 min as long
+      // as account digits don't conflict.
+      if (existing.source == 'notification' || candidate.source == 'notification') {
         return true;
       }
 
-      // Within 24 hours when both account digits AND merchant token match
-      if (timeDiffMs <= const Duration(hours: 24).inMilliseconds) {
-        final acctMatches = existing.accountDigits.isNotEmpty &&
-            existing.accountDigits == candidate.accountDigits;
-        final aTokens = _partyTokens(existing.party);
-        final bTokens = _partyTokens(candidate.party);
-        final partyMatches = aTokens.intersection(bTokens).isNotEmpty;
-        if (acctMatches && partyMatches) {
-          return true;
-        }
+      // Same-time cross-channel guard (e.g. SMS + Email arriving within 3 mins
+      // for the exact same debit/credit amount & account even when bank SMS omits
+      // the UPI payee name shown in email).
+      if (_sameTimeDedupEnabled &&
+          timeDiffMs <= const Duration(minutes: 3).inMilliseconds) {
+        return true;
+      }
+
+      // Between SMS and Email beyond 3 mins: if both have specific merchant tokens that clearly conflict, keep both
+      final aTokens = _partyTokens(existing.party);
+      final bTokens = _partyTokens(candidate.party);
+      if (aTokens.isNotEmpty &&
+          bTokens.isNotEmpty &&
+          aTokens.intersection(bTokens).isEmpty) {
+        return false;
+      }
+      return true;
+    }
+
+    // 4. Within 24 hours when both account digits AND merchant token match
+    if (timeDiffMs <= const Duration(hours: 24).inMilliseconds) {
+      final acctMatches = existing.accountDigits.isNotEmpty &&
+          existing.accountDigits == candidate.accountDigits;
+      final aTokens = _partyTokens(existing.party);
+      final bTokens = _partyTokens(candidate.party);
+      final partyMatches = aTokens.intersection(bTokens).isNotEmpty;
+      if (acctMatches && partyMatches) {
+        return true;
       }
     }
 
@@ -521,13 +725,52 @@ class SmsService {
 
   Future<bool> ingestRawMessage({
     required String userId,
-    required String source, // 'sms' | 'email'
+    required String source, // 'sms' | 'email' | 'notification'
     required String sender,
     required String body,
     required int timestampMs,
     String externalId = '',
   }) async {
-    final parsed = SmsTransactionParser.parse(body: body, sender: sender);
+    // Serialize ingestion to prevent concurrent SMS/Email/Notification scans
+    // from reading stale state and adding the same transaction twice.
+    final prev = _ingestTail;
+    final current = Completer<void>();
+    _ingestTail = current.future;
+    try {
+      if (prev != null) {
+        await prev.catchError((_) {});
+      }
+      return await _ingestRawMessageLocked(
+        userId: userId,
+        source: source,
+        sender: sender,
+        body: body,
+        timestampMs: timestampMs,
+        externalId: externalId,
+      );
+    } finally {
+      if (identical(_ingestTail, current.future)) {
+        _ingestTail = null;
+      }
+      if (!current.isCompleted) {
+        current.complete();
+      }
+    }
+  }
+
+  Future<bool> _ingestRawMessageLocked({
+    required String userId,
+    required String source,
+    required String sender,
+    required String body,
+    required int timestampMs,
+    String externalId = '',
+  }) async {
+    final parsed = SmsTransactionParser.parse(
+      body: body,
+      sender: sender,
+      isEmail: source == 'email',
+    );
     if (parsed == null) return false;
 
     _ensureUserLoaded(userId);
@@ -559,18 +802,38 @@ class SmsService {
     );
 
     // Check against unsettled entries AND recent settled/declined signatures
-    for (final existing in currentList) {
-      final existingSig = _TxSignature(
-        id: existing.id,
-        source: existing.source,
-        type: existing.type,
-        amount: existing.amount,
-        dateMs: existing.date.millisecondsSinceEpoch,
-        accountDigits: _extractDigits(existing.accountHint),
-        party: existing.merchantOrParty,
-        refId: existing.refId,
-      );
-      if (_isDuplicateSignature(existingSig, candidateSig)) {
+    for (int i = 0; i < currentList.length; i++) {
+      final existing = currentList[i];
+      if (_isDuplicateSignature(_signatureFromModel(existing), candidateSig)) {
+        final incomingModel = UnsettledSmsModel(
+          id: existing.id,
+          userId: userId,
+          source: source,
+          sender: sender.trim(),
+          body: body.trim(),
+          amount: parsed.amount,
+          type: parsed.type,
+          merchantOrParty: parsed.merchantOrParty,
+          accountHint: parsed.accountHint.isNotEmpty ? parsed.accountHint : existing.accountHint,
+          refId: parsed.refId.isNotEmpty ? parsed.refId : existing.refId,
+          date: existing.date,
+          createdAt: existing.createdAt,
+        );
+        if (_entryRichnessScore(incomingModel) > _entryRichnessScore(existing)) {
+          currentList[i] = incomingModel;
+          _unsettledByUser[userId] = List.from(currentList);
+          _unsettledStreamController.add(Map.from(_unsettledByUser));
+          if (Firebase.apps.isNotEmpty) {
+            try {
+              await FirebaseFirestore.instance
+                  .collection('users')
+                  .doc(userId)
+                  .collection('unsettled_sms')
+                  .doc(existing.id)
+                  .set(incomingModel.toMap());
+            } catch (_) {}
+          }
+        }
         processed.add(id);
         await _saveLocalState(userId);
         return false;

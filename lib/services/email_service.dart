@@ -6,10 +6,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'sms_service.dart';
 
 class EmailScanResult {
+  final int scannedCount;
   final int addedCount;
   final String? error;
+  final DateTime? checkedAt;
 
-  const EmailScanResult({this.addedCount = 0, this.error});
+  const EmailScanResult({
+    this.scannedCount = 0,
+    this.addedCount = 0,
+    this.error,
+    this.checkedAt,
+  });
+
+  bool get ok => error == null;
 }
 
 class EmailService {
@@ -25,6 +34,8 @@ class EmailService {
   SharedPreferences? _prefs;
   GoogleSignInAccount? _currentAccount;
   bool _isScanning = false;
+
+  final ValueNotifier<EmailScanResult?> lastStatus = ValueNotifier<EmailScanResult?>(null);
 
   String _connectedEmailKey(String userId) => 'connected_gmail_email_$userId';
   String _enabledKey(String userId) => 'connected_gmail_enabled_$userId';
@@ -48,7 +59,9 @@ class EmailService {
 
   Future<EmailScanResult> connectAndSync(String userId) async {
     if (kIsWeb) {
-      return const EmailScanResult(error: 'Gmail sync is supported on mobile devices.');
+      const res = EmailScanResult(error: 'Gmail sync is supported on mobile devices.');
+      lastStatus.value = res;
+      return res;
     }
 
     try {
@@ -60,15 +73,24 @@ class EmailService {
           .signIn()
           .timeout(const Duration(seconds: 30), onTimeout: () => null);
       if (account == null) {
-        return const EmailScanResult(error: 'Gmail sign-in cancelled.');
+        const res = EmailScanResult(error: 'Gmail sign-in cancelled.');
+        lastStatus.value = res;
+        return res;
       }
 
       final hasScope = await _googleSignIn
           .requestScopes([_gmailScope])
           .timeout(const Duration(seconds: 20), onTimeout: () => false);
       if (!hasScope) {
-        return const EmailScanResult(error: 'Gmail read permission was not granted.');
+        const res = EmailScanResult(error: 'Gmail read permission was not granted.');
+        lastStatus.value = res;
+        return res;
       }
+
+      // Clear cached auth token so the newly granted gmail.readonly scope is included
+      try {
+        await account.clearAuthCache();
+      } catch (_) {}
 
       _currentAccount = account;
       await _prefs?.setString(_connectedEmailKey(userId), account.email);
@@ -76,7 +98,9 @@ class EmailService {
 
       return await scanRecentEmails(userId);
     } catch (e) {
-      return EmailScanResult(error: 'Could not connect Gmail: $e');
+      final res = EmailScanResult(error: 'Could not connect Gmail: $e');
+      lastStatus.value = res;
+      return res;
     }
   }
 
@@ -86,6 +110,7 @@ class EmailService {
       await _prefs?.remove(_connectedEmailKey(userId));
       await _prefs?.setBool(_enabledKey(userId), false);
       _currentAccount = null;
+      lastStatus.value = null;
       await _googleSignIn.signOut();
     } catch (e) {
       debugPrint('Error disconnecting Gmail: $e');
@@ -106,7 +131,7 @@ class EmailService {
       return const EmailScanResult();
     }
     if (_isScanning) {
-      return const EmailScanResult();
+      return lastStatus.value ?? const EmailScanResult();
     }
 
     _isScanning = true;
@@ -116,30 +141,59 @@ class EmailService {
           .signInSilently()
           .timeout(const Duration(seconds: 8), onTimeout: () => null);
       if (_currentAccount == null) {
-        return const EmailScanResult(error: 'Please reconnect Gmail to scan emails.');
+        final res = EmailScanResult(
+          error: 'Session expired. Tap Reconnect Gmail.',
+          checkedAt: DateTime.now(),
+        );
+        lastStatus.value = res;
+        return res;
       }
 
-      final headers = await _currentAccount!.authHeaders
+      var headers = await _currentAccount!.authHeaders
           .timeout(const Duration(seconds: 8));
-      final authHeader = headers['Authorization'];
+      var authHeader = headers['Authorization'];
       if (authHeader == null || authHeader.isEmpty) {
-        return const EmailScanResult(error: 'Missing Gmail authorization token.');
+        final res = EmailScanResult(
+          error: 'Missing Gmail authorization token. Tap Reconnect.',
+          checkedAt: DateTime.now(),
+        );
+        lastStatus.value = res;
+        return res;
       }
 
       final query = Uri.encodeQueryComponent(
-        'newer_than:${lookbackDays}d (debited OR credited OR spent OR paid OR received OR upi OR transaction)',
+        'newer_than:${lookbackDays}d (debited OR credited OR spent OR paid OR received OR payment OR deposited OR withdrawn OR upi OR inr OR "rs." OR alert)',
       );
       final listUri = Uri.parse(
-        'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=$query&maxResults=30',
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=$query&maxResults=35',
       );
 
-      final listJson = await _getJson(listUri, authHeader);
-      if (listJson.containsKey('error')) {
-        final errMsg = listJson['error']?['message']?.toString() ?? 'Gmail API error';
-        return EmailScanResult(error: errMsg);
+      var listResp = await _getJsonWithStatus(listUri, authHeader);
+
+      // If 401/403 insufficient scope, refresh OAuth token and retry once
+      if (listResp.statusCode == 401 ||
+          (listResp.statusCode == 403 &&
+              listResp.errorReason.toLowerCase().contains('insufficient'))) {
+        try {
+          await _currentAccount!.clearAuthCache();
+          await _googleSignIn.requestScopes([_gmailScope]);
+          headers = await _currentAccount!.authHeaders
+              .timeout(const Duration(seconds: 8));
+          authHeader = headers['Authorization'] ?? authHeader;
+          listResp = await _getJsonWithStatus(listUri, authHeader);
+        } catch (_) {}
       }
 
-      final messages = listJson['messages'] as List<dynamic>? ?? [];
+      if (listResp.data.containsKey('error') || listResp.statusCode >= 400) {
+        final rawMsg = listResp.data['error']?['message']?.toString() ??
+            'Gmail API HTTP ${listResp.statusCode}';
+        final friendly = _friendlyGmailError(rawMsg, listResp.statusCode);
+        final res = EmailScanResult(error: friendly, checkedAt: DateTime.now());
+        lastStatus.value = res;
+        return res;
+      }
+
+      final messages = listResp.data['messages'] as List<dynamic>? ?? [];
       final unseenIds = <String>[];
       for (final item in messages) {
         if (item is! Map) continue;
@@ -150,32 +204,57 @@ class EmailService {
         }
       }
 
-      if (unseenIds.isEmpty) {
-        return const EmailScanResult(addedCount: 0);
-      }
-
       int addedCount = 0;
-      const batchSize = 6;
-      for (int i = 0; i < unseenIds.length; i += batchSize) {
-        final chunk = unseenIds.sublist(
-          i,
-          (i + batchSize) > unseenIds.length ? unseenIds.length : i + batchSize,
-        );
-        final results = await Future.wait(
-          chunk.map((msgId) => _fetchAndIngestMessage(userId, msgId, authHeader)),
-        );
-        for (final added in results) {
-          if (added) addedCount++;
+      if (unseenIds.isNotEmpty) {
+        const batchSize = 6;
+        for (int i = 0; i < unseenIds.length; i += batchSize) {
+          final chunk = unseenIds.sublist(
+            i,
+            (i + batchSize) > unseenIds.length ? unseenIds.length : i + batchSize,
+          );
+          final results = await Future.wait(
+            chunk.map((msgId) => _fetchAndIngestMessage(userId, msgId, authHeader!)),
+          );
+          for (final added in results) {
+            if (added) addedCount++;
+          }
         }
       }
 
-      return EmailScanResult(addedCount: addedCount);
+      final res = EmailScanResult(
+        scannedCount: messages.length,
+        addedCount: addedCount,
+        checkedAt: DateTime.now(),
+      );
+      lastStatus.value = res;
+      return res;
     } catch (e) {
       debugPrint('Error scanning Gmail messages: $e');
-      return EmailScanResult(error: 'Failed to read emails: $e');
+      final res = EmailScanResult(
+        error: 'Email scan failed: $e',
+        checkedAt: DateTime.now(),
+      );
+      lastStatus.value = res;
+      return res;
     } finally {
       _isScanning = false;
     }
+  }
+
+  String _friendlyGmailError(String raw, int statusCode) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('has not been used in project') ||
+        lower.contains('is disabled') ||
+        lower.contains('accessnotconfigured')) {
+      return 'Gmail API is not enabled in Google Cloud Console for this Firebase project. Enable "Gmail API" there, or use Notification Backup below.';
+    }
+    if (statusCode == 401 || lower.contains('invalid credentials')) {
+      return 'Gmail token expired. Disconnect & Connect Gmail again.';
+    }
+    if (lower.contains('insufficient') || lower.contains('scope')) {
+      return 'Gmail read permission missing. Disconnect & Connect Gmail again and allow mail access.';
+    }
+    return raw;
   }
 
   Future<bool> _fetchAndIngestMessage(
@@ -187,9 +266,10 @@ class EmailService {
       final msgUri = Uri.parse(
         'https://gmail.googleapis.com/gmail/v1/users/me/messages/$msgId?format=full',
       );
-      final msgJson = await _getJson(msgUri, authHeader);
-      if (msgJson.containsKey('error')) return false;
+      final resp = await _getJsonWithStatus(msgUri, authHeader);
+      if (resp.statusCode >= 400 || resp.data.containsKey('error')) return false;
 
+      final msgJson = resp.data;
       final payload = msgJson['payload'] as Map<String, dynamic>?;
       final msgHeaders = (payload?['headers'] as List<dynamic>?) ?? [];
       String from = '';
@@ -222,7 +302,7 @@ class EmailService {
     }
   }
 
-  Future<Map<String, dynamic>> _getJson(Uri uri, String authHeader) async {
+  Future<_HttpJsonResult> _getJsonWithStatus(Uri uri, String authHeader) async {
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 8);
     try {
@@ -232,10 +312,15 @@ class EmailService {
       final response = await request.close().timeout(const Duration(seconds: 8));
       final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
       final decoded = jsonDecode(body);
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
-      }
-      return {};
+      final map = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+      final errReason = map['error']?['errors'] is List && (map['error']['errors'] as List).isNotEmpty
+          ? (map['error']['errors'][0]['reason']?.toString() ?? '')
+          : '';
+      return _HttpJsonResult(
+        statusCode: response.statusCode,
+        data: map,
+        errorReason: errReason,
+      );
     } finally {
       client.close(force: true);
     }
@@ -302,8 +387,25 @@ class EmailService {
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
         .replaceAll('&nbsp;', ' ')
         .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&rsquo;', "'")
         .replaceAll('&#8377;', '₹')
+        .replaceAll('&#x20b9;', '₹')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
+}
+
+class _HttpJsonResult {
+  final int statusCode;
+  final Map<String, dynamic> data;
+  final String errorReason;
+
+  const _HttpJsonResult({
+    required this.statusCode,
+    required this.data,
+    this.errorReason = '',
+  });
 }

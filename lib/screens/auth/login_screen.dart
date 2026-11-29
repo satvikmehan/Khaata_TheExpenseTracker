@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../services/auth_service.dart';
+import '../../theme/app_colors.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -142,7 +143,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -164,12 +165,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: Image.asset('assets/app_icon.png', fit: BoxFit.cover),
                     ),
                   ),
-                  const Text(
+                  Text(
                     'Khaata',
                     style: TextStyle(
                       fontSize: 26.0,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
+                      color: context.textPrimary,
                       letterSpacing: -0.5,
                     ),
                   ),
@@ -180,7 +181,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         : 'Sign in to access your shared expenses',
                     style: TextStyle(
                       fontSize: 14.0,
-                      color: Colors.grey.shade600,
+                      color: context.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 32.0),
@@ -211,7 +212,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(
                         fontSize: 13.0,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade800,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 6.0),
@@ -223,16 +224,16 @@ class _LoginScreenState extends State<LoginScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 12.0),
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
+                            color: context.bgPage,
                             borderRadius: BorderRadius.circular(4.0),
-                            border: Border.all(color: Colors.grey.shade300),
+                            border: Border.all(color: context.borderStrong),
                           ),
-                          child: const Text(
+                          child: Text(
                             '+91',
                             style: TextStyle(
                               fontSize: 15.0,
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                           ),
                         ),
@@ -304,25 +305,25 @@ class _LoginScreenState extends State<LoginScreen> {
                       height: 48.0,
                       child: OutlinedButton(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF0F172A),
-                          side: BorderSide(color: Colors.grey.shade300),
+                          foregroundColor: context.textPrimary,
+                          side: BorderSide(color: context.borderStrong),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(4.0),
                           ),
-                          backgroundColor: Colors.white,
+                          backgroundColor: context.bgSurface,
                         ),
                         onPressed: _isLoading ? null : _handleGoogleSignIn,
-                        child: const Row(
+                        child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            GoogleLogoIcon(size: 20.0),
-                            SizedBox(width: 12.0),
+                            const GoogleLogoIcon(size: 20.0),
+                            const SizedBox(width: 12.0),
                             Text(
                               'Sign in with Google',
                               style: TextStyle(
                                 fontSize: 14.0,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF0F172A),
+                                color: context.textPrimary,
                               ),
                             ),
                           ],
@@ -337,10 +338,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         Expanded(
                           child: Text(
                             'Phone: +91 ${_phoneController.text.trim()}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 14.0,
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -364,7 +365,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(
                         fontSize: 13.0,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade800,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 6.0),
@@ -375,11 +376,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       maxLength: 6,
                       textInputAction: TextInputAction.done,
                       onFieldSubmitted: (_) => _handleVerifyOtp(),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 22.0,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 6.0,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                       textAlign: TextAlign.center,
                       decoration: const InputDecoration(

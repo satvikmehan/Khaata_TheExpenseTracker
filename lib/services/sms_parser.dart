@@ -20,18 +20,19 @@ class SmsTransactionParser {
     caseSensitive: false,
   );
 
-  static final RegExp _rejectRegex = RegExp(
-    r'\b(failed|declined|unsuccessful|could\s+not\s+be\s+processed|will\s+be\s+debited|auto[\s\-]?debit\s+scheduled|is\s+due|minimum\s+due|bill\s+generated|statement\s+generated|pre[\s\-]?approved|loan\s+offer|apply\s+now|cashback\s+offer|reward\s+points|kyc\s+pending|will\s+expire|recharge\s+now|avail\s+offer|flat\s+\d+%\s+off|promo\s*code|promotional|unsubscribe)\b',
+  // Hard rejection phrases (failed/scheduled/due/promo)
+  static final RegExp _hardRejectRegex = RegExp(
+    r'\b(failed|declined|unsuccessful|could\s+not\s+be\s+processed|will\s+be\s+debited|auto[\s\-]?debit\s+scheduled|is\s+due|minimum\s+due|bill\s+generated|statement\s+generated|pre[\s\-]?approved|loan\s+offer|apply\s+now|cashback\s+offer|kyc\s+pending|will\s+expire|recharge\s+now|flat\s+\d+%\s+off|promo\s*code|promotional)\b',
     caseSensitive: false,
   );
 
   static final RegExp _debitRegex = RegExp(
-    r'\b(debited|spent|paid|sent|withdrawn|transferred|purchase|deducted|payment\s+of|txn\s+of|used\s+at|charged|dr)\b',
+    r'\b(debited|spent|paid|sent|withdrawn|transferred|purchase|deducted|payment\s+of|txn\s+of|used\s+at|using\s+your[^.]{0,40}card|charged|debit\s+alert|dr)\b',
     caseSensitive: false,
   );
 
   static final RegExp _creditRegex = RegExp(
-    r'\b(credited|received|deposited|refunded|refund\s+of|cashback\s+credited|added\s+to|cr)\b',
+    r'\b(credited|received|deposited|refunded|refund\s+of|cashback\s+credited|added\s+to|credit\s+alert|cr)\b',
     caseSensitive: false,
   );
 
@@ -63,13 +64,21 @@ class SmsTransactionParser {
   static ParsedSmsTransaction? parse({
     required String body,
     String sender = '',
+    bool isEmail = false,
   }) {
     final normalized = body.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (normalized.isEmpty) return null;
 
-    // 1. Ignore OTPs and promotional / failed / reminder messages
-    if (_otpRegex.hasMatch(normalized)) return null;
-    if (_rejectRegex.hasMatch(normalized)) return null;
+    // For emails, promotional footers ("unsubscribe", "reward points", "pre-approved")
+    // often appear at the bottom of genuine debit/credit alerts. Inspect only the
+    // subject & leading section for promo/reject checks on emails.
+    final checkZone = isEmail && normalized.length > 420
+        ? normalized.substring(0, 420)
+        : normalized;
+
+    // 1. Ignore OTPs and failed/reminder/promo messages
+    if (_otpRegex.hasMatch(checkZone)) return null;
+    if (_hardRejectRegex.hasMatch(checkZone)) return null;
 
     // Require financial/account context so random messages with numbers aren't caught
     if (!_accountContextRegex.hasMatch(normalized) &&
@@ -104,13 +113,13 @@ class SmsTransactionParser {
 
     // Check explicit account-level phrasing first because bank debit alerts often say:
     // "Your A/c XX1234 is debited for Rs.500 and credited to Aman"
-    if (RegExp(r'(?:a/c|ac|acct|account|card)[^.]{0,50}\b(?:debited|charged|spent)\b', caseSensitive: false)
+    if (RegExp(r'(?:a/c|ac|acct|account|card)[^.]{0,55}\b(?:debited|charged|spent|used)\b', caseSensitive: false)
             .hasMatch(lower) ||
-        RegExp(r'\bdebited\b[^.]{0,60}\bcredited\s+to\b', caseSensitive: false).hasMatch(lower)) {
+        RegExp(r'\bdebited\b[^.]{0,65}\bcredited\s+to\b', caseSensitive: false).hasMatch(lower)) {
       return 'debit';
     }
 
-    if (RegExp(r'(?:a/c|ac|acct|account)[^.]{0,50}\b(?:credited|deposited)\b', caseSensitive: false)
+    if (RegExp(r'(?:a/c|ac|acct|account)[^.]{0,55}\b(?:credited|deposited)\b', caseSensitive: false)
             .hasMatch(lower) ||
         RegExp(r'\bcredited\s+(?:to|in)\s+(?:your\s+)?(?:a/c|ac|acct|account)\b', caseSensitive: false)
             .hasMatch(lower)) {
@@ -174,6 +183,16 @@ class SmsTransactionParser {
   }
 
   static String _extractParty(String text, String type, String sender) {
+    // Strip trailing security/helpline clauses like "Not you? SMS BLOCK ... to 919951860002"
+    // so helpline phone numbers are never mistaken for a merchant/payee.
+    final partyZone = text.replaceAll(
+      RegExp(
+        r'\b(?:if\s+not\s+you|not\s+you|to\s+block|sms\s+block|to\s+dispute|to\s+report)\b.*$',
+        caseSensitive: false,
+      ),
+      '',
+    ).trim();
+
     final patterns = type == 'debit'
         ? [
             RegExp(r'\b(?:at|to|towards|info[:\s]*|merchant[:\s]*|vpa\s+)\s*([A-Za-z0-9@._\-/ ]{2,45})', caseSensitive: false),
@@ -184,7 +203,7 @@ class SmsTransactionParser {
           ];
 
     for (final pattern in patterns) {
-      final match = pattern.firstMatch(text);
+      final match = pattern.firstMatch(partyZone);
       if (match != null) {
         var candidate = match.group(1) ?? '';
         candidate = _cleanPartyCandidate(candidate);

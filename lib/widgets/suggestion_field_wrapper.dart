@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme/app_colors.dart';
 
 class SuggestionFieldWrapper extends StatefulWidget {
   final TextEditingController controller;
@@ -54,14 +55,14 @@ class _SuggestionFieldWrapperState extends State<SuggestionFieldWrapper> {
                           child: ActionChip(
                             label: Text(
                               item,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12.0,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF0F172A),
+                                color: context.textPrimary,
                               ),
                             ),
-                            backgroundColor: const Color(0xFFF1F5F9),
-                            side: BorderSide(color: Colors.grey.shade300),
+                            backgroundColor: context.bgSubtle,
+                            side: BorderSide(color: context.borderStrong),
                             padding: const EdgeInsets.symmetric(horizontal: 4.0),
                             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             visualDensity: VisualDensity.compact,

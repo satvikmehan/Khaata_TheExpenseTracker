@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../models/unsettled_sms_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/email_service.dart';
 import '../../services/sms_service.dart';
+import '../../theme/app_colors.dart';
 import 'settle_sms_sheet.dart';
 
 class UnsettledSmsScreen extends StatefulWidget {
@@ -12,18 +14,22 @@ class UnsettledSmsScreen extends StatefulWidget {
   State<UnsettledSmsScreen> createState() => _UnsettledSmsScreenState();
 }
 
-class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
+class _UnsettledSmsScreenState extends State<UnsettledSmsScreen>
+    with WidgetsBindingObserver {
   bool _hasSmsPermission = false;
   bool _isChecking = true;
   bool _isScanning = false;
   bool _isConnectingGmail = false;
+  bool _isCheckingGmail = false;
   bool _bgEnabled = false;
   bool _ignoringBatteryOpt = true;
+  bool _notifAccessEnabled = false;
   ScaffoldMessengerState? _messenger;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkPermissionsAndScan();
   }
 
@@ -35,8 +41,16 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _messenger?.clearSnackBars();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshDevicePermissions();
+    }
   }
 
   void _showQuickToast(String message, {int durationMs = 1400}) {
@@ -53,22 +67,34 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
     );
   }
 
-  Future<void> _checkPermissionsAndScan() async {
-    final userId = AuthService.instance.currentUser?.id;
+  Future<void> _refreshDevicePermissions() async {
     final granted = await SmsService.instance.hasSmsPermission();
     final bgEnabled = await SmsService.instance.isBackgroundServiceEnabled();
     final ignoringBattery = await SmsService.instance.isIgnoringBatteryOptimizations();
+    final notifEnabled = await SmsService.instance.isNotificationAccessEnabled();
+    final userId = AuthService.instance.currentUser?.id;
+    if (userId != null && (granted || notifEnabled)) {
+      await SmsService.instance.consumePendingBackgroundSms(userId);
+    }
     if (mounted) {
       setState(() {
         _hasSmsPermission = granted;
         _bgEnabled = bgEnabled;
         _ignoringBatteryOpt = ignoringBattery;
+        _notifAccessEnabled = notifEnabled;
         _isChecking = false;
       });
     }
+  }
+
+  Future<void> _checkPermissionsAndScan() async {
+    await _refreshDevicePermissions();
+    final userId = AuthService.instance.currentUser?.id;
     if (userId != null) {
-      // Run initial check silently without showing a spinning AppBar indicator
       await _scanAllSources(silent: true);
+      if (SmsService.instance.sameTimeDedupEnabled) {
+        await SmsService.instance.deduplicateStoredEntries(userId);
+      }
     }
   }
 
@@ -117,18 +143,40 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
       final res = await EmailService.instance.connectAndSync(userId);
       if (mounted) {
         if (res.error != null) {
-          _showQuickToast(res.error!, durationMs: 2600);
+          _showQuickToast(res.error!, durationMs: 3000);
         } else {
           _showQuickToast(
             res.addedCount > 0
-                ? 'Gmail connected! Found ${res.addedCount} unique transaction ${res.addedCount == 1 ? "email" : "emails"}.'
-                : 'Gmail connected! No new unique transaction emails found.',
-            durationMs: 2200,
+                ? 'Gmail working! Checked ${res.scannedCount} emails, caught ${res.addedCount}.'
+                : 'Gmail working! Checked ${res.scannedCount} emails (0 new).',
+            durationMs: 2400,
           );
         }
       }
     } finally {
       if (mounted) setState(() => _isConnectingGmail = false);
+    }
+  }
+
+  Future<void> _checkGmailNow() async {
+    final userId = AuthService.instance.currentUser?.id;
+    if (userId == null || _isCheckingGmail) return;
+
+    setState(() => _isCheckingGmail = true);
+    try {
+      final res = await EmailService.instance.scanRecentEmails(userId);
+      if (mounted) {
+        if (res.error != null) {
+          _showQuickToast(res.error!, durationMs: 3200);
+        } else {
+          _showQuickToast(
+            'Email scan OK: checked ${res.scannedCount} emails, added ${res.addedCount} unique.',
+            durationMs: 2400,
+          );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _isCheckingGmail = false);
     }
   }
 
@@ -156,7 +204,7 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
 
     try {
       await Future.wait([
-        if (_hasSmsPermission)
+        if (_hasSmsPermission || _notifAccessEnabled)
           SmsService.instance.consumePendingBackgroundSms(userId).then((n) => smsAdded += n),
         if (_hasSmsPermission)
           SmsService.instance.scanRecentSms(userId).then((n) => smsAdded += n),
@@ -167,7 +215,7 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
           }),
       ]).timeout(const Duration(seconds: 15));
     } catch (_) {
-      // Timeout or scan error should never leave the spinner stuck
+      // Timeout or scan error should never leave the indicator stuck
     } finally {
       if (mounted && _isScanning) {
         setState(() => _isScanning = false);
@@ -177,11 +225,11 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
     final totalAdded = smsAdded + mailAdded;
     if (mounted && !silent) {
       if (mailError != null && totalAdded == 0) {
-        _showQuickToast(mailError!, durationMs: 2400);
+        _showQuickToast(mailError!, durationMs: 2800);
       } else {
         _showQuickToast(
           totalAdded > 0
-              ? 'Found $totalAdded unique new ${totalAdded == 1 ? "entry" : "entries"} across SMS & Mail.'
+              ? 'Found $totalAdded unique new ${totalAdded == 1 ? "entry" : "entries"} across SMS, Mail & Notifications.'
               : 'No new unique bank alerts found.',
         );
       }
@@ -192,7 +240,7 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
     final result = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(14.0)),
       ),
@@ -222,11 +270,11 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFFF8FAFC),
+        backgroundColor: context.bgPage,
         appBar: AppBar(
           title: const Text('Unsettled Alerts'),
           actions: [
-            if (_hasSmsPermission || gmailEnabled)
+            if (_hasSmsPermission || gmailEnabled || _notifAccessEnabled)
               IconButton(
                 tooltip: 'Scan SMS & Mail',
                 icon: const Icon(Icons.refresh_rounded),
@@ -237,10 +285,10 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
         body: Column(
           children: [
             if (_isScanning)
-              const LinearProgressIndicator(
+              LinearProgressIndicator(
                 minHeight: 2.0,
-                backgroundColor: Color(0xFFE2E8F0),
-                color: Color(0xFF0F172A),
+                backgroundColor: context.bgSubtle,
+                color: context.accentPrimary,
               ),
 
             // SMS Permission banner (Android only when not granted)
@@ -250,15 +298,15 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                 margin: const EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 0.0),
                 padding: const EdgeInsets.all(12.0),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFEF3C7),
+                  color: context.warningBg,
                   borderRadius: BorderRadius.circular(8.0),
-                  border: Border.all(color: const Color(0xFFFCD34D)),
+                  border: Border.all(color: context.warningBorder),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.sms_outlined, color: Color(0xFF92400E)),
+                    Icon(Icons.sms_outlined, color: context.warningText),
                     const SizedBox(width: 12.0),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -267,13 +315,13 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF78350F),
+                              color: context.warningText,
                             ),
                           ),
-                          SizedBox(height: 2.0),
+                          const SizedBox(height: 2.0),
                           Text(
                             'Allow SMS read permission to catch bank debit & credit messages.',
-                            style: TextStyle(fontSize: 11.5, color: Color(0xFF92400E)),
+                            style: TextStyle(fontSize: 11.5, color: context.warningText),
                           ),
                         ],
                       ),
@@ -287,22 +335,152 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                 ),
               ),
 
-            // Gmail Mail Reader Card
+            // Gmail Mail Reader Card with live diagnostic status
             Container(
               width: double.infinity,
               margin: const EdgeInsets.fromLTRB(16.0, 12.0, 16.0, 0.0),
               padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 11.0),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: context.bgSurface,
                 borderRadius: BorderRadius.circular(8.0),
-                border: Border.all(color: Colors.grey.shade200),
+                border: Border.all(color: context.borderSubtle),
+              ),
+              child: ValueListenableBuilder<EmailScanResult?>(
+                valueListenable: EmailService.instance.lastStatus,
+                builder: (context, status, _) {
+                  final hasError = status?.error != null;
+                  final statusColor = hasError
+                      ? const Color(0xFFDC2626)
+                      : (status != null ? const Color(0xFF15803D) : context.textMuted);
+
+                  String statusText = '';
+                  if (gmailEnabled) {
+                    if (status == null) {
+                      statusText = 'Tap Check Now to verify email reading';
+                    } else if (status.error != null) {
+                      statusText = status.error!;
+                    } else {
+                      final timeStr = status.checkedAt != null
+                          ? DateFormat('h:mm a').format(status.checkedAt!)
+                          : '';
+                      statusText =
+                          'Working • Checked ${status.scannedCount} mails (${status.addedCount} new)${timeStr.isNotEmpty ? " at $timeStr" : ""}';
+                    }
+                  }
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.mail_outline_rounded,
+                            size: 20,
+                            color: gmailEnabled
+                                ? (hasError ? const Color(0xFFDC2626) : const Color(0xFF15803D))
+                                : context.textPrimary,
+                          ),
+                          const SizedBox(width: 10.0),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  gmailEnabled ? 'Gmail Reader Active' : 'Read Bank Mails (Gmail)',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: context.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  gmailEnabled
+                                      ? (gmailAddress ?? 'Auto-deduplicating with SMS')
+                                      : 'Catches bank credit/debit emails & skips SMS duplicates',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: context.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6.0),
+                          if (gmailEnabled) ...[
+                            OutlinedButton(
+                              onPressed: _isCheckingGmail ? null : _checkGmailNow,
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 32),
+                                padding: const EdgeInsets.symmetric(horizontal: 10.0),
+                              ),
+                              child: _isCheckingGmail
+                                  ? const SizedBox(
+                                      width: 13,
+                                      height: 13,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Text('Check Now', style: TextStyle(fontSize: 12.0)),
+                            ),
+                            const SizedBox(width: 4.0),
+                            TextButton(
+                              onPressed: _disconnectGmail,
+                              style: TextButton.styleFrom(
+                                foregroundColor: context.textSecondary,
+                                padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                                minimumSize: const Size(0, 32),
+                              ),
+                              child: const Text('Disconnect', style: TextStyle(fontSize: 12.0)),
+                            ),
+                          ] else
+                            OutlinedButton(
+                              onPressed: _isConnectingGmail ? null : _connectGmail,
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 36),
+                                padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                              ),
+                              child: _isConnectingGmail
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Text('Connect'),
+                            ),
+                        ],
+                      ),
+                      if (gmailEnabled && statusText.isNotEmpty) ...[
+                        const SizedBox(height: 6.0),
+                        Text(
+                          statusText,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: statusColor,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ),
+
+            // Same-Time Duplicate Guard Card
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 0.0),
+              padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 6.0),
+              decoration: BoxDecoration(
+                color: context.bgSurface,
+                borderRadius: BorderRadius.circular(8.0),
+                border: Border.all(color: context.borderSubtle),
               ),
               child: Row(
                 children: [
                   Icon(
-                    Icons.mail_outline_rounded,
-                    size: 20,
-                    color: gmailEnabled ? const Color(0xFF15803D) : const Color(0xFF0F172A),
+                    Icons.filter_none_rounded,
+                    size: 19,
+                    color: SmsService.instance.sameTimeDedupEnabled
+                        ? const Color(0xFF15803D)
+                        : context.textMuted,
                   ),
                   const SizedBox(width: 10.0),
                   Expanded(
@@ -310,51 +488,96 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          gmailEnabled ? 'Gmail Reader Active' : 'Read Bank Mails (Gmail)',
-                          style: const TextStyle(
-                            fontSize: 13.5,
+                          'Same-Time Duplicate Guard',
+                          style: TextStyle(
+                            fontSize: 13.0,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: context.textPrimary,
                           ),
                         ),
                         Text(
-                          gmailEnabled
-                              ? (gmailAddress ?? 'Auto-deduplicating with SMS')
-                              : 'Catches bank credit/debit emails & skips SMS duplicates',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                          'Merge SMS, Mail & Notification alerts at the same time',
+                          style: TextStyle(fontSize: 11.0, color: context.textMuted),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8.0),
-                  if (gmailEnabled)
-                    TextButton(
-                      onPressed: _disconnectGmail,
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.grey.shade700,
-                        padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                      ),
-                      child: const Text('Disconnect'),
-                    )
-                  else
-                    OutlinedButton(
-                      onPressed: _isConnectingGmail ? null : _connectGmail,
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 12.0),
-                      ),
-                      child: _isConnectingGmail
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Connect'),
-                    ),
+                  Switch(
+                    key: const Key('same_time_dedup_switch'),
+                    value: SmsService.instance.sameTimeDedupEnabled,
+                    onChanged: (val) async {
+                      await SmsService.instance.setSameTimeDedupEnabled(
+                        val,
+                        userId: user.id,
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
                 ],
               ),
             ),
+
+            // Notification Backup Card (Android)
+            if (isAndroid && !_isChecking)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 0.0),
+                padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 10.0),
+                decoration: BoxDecoration(
+                  color: context.bgSurface,
+                  borderRadius: BorderRadius.circular(8.0),
+                  border: Border.all(color: context.borderSubtle),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.notifications_active_outlined,
+                      size: 20,
+                      color: _notifAccessEnabled
+                          ? const Color(0xFF15803D)
+                          : context.textPrimary,
+                    ),
+                    const SizedBox(width: 10.0),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _notifAccessEnabled
+                                ? 'Notification Backup Active'
+                                : 'Notification Backup (Email & UPI)',
+                            style: TextStyle(
+                              fontSize: 13.0,
+                              fontWeight: FontWeight.w700,
+                              color: context.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            _notifAccessEnabled
+                                ? 'Catches email & bank alerts if SMS/Mail misses them'
+                                : 'Read email/bank notifications as a backup (no duplicates)',
+                            style: TextStyle(fontSize: 11.0, color: context.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8.0),
+                    OutlinedButton(
+                      onPressed: () async {
+                        await SmsService.instance.openNotificationAccessSettings();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(horizontal: 10.0),
+                      ),
+                      child: Text(
+                        _notifAccessEnabled ? 'Settings' : 'Enable',
+                        style: const TextStyle(fontSize: 12.0),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
             // Always Run in Background Card (Android)
             if (isAndroid && !_isChecking)
@@ -363,9 +586,9 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                 margin: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 4.0),
                 padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.bgSurface,
                   borderRadius: BorderRadius.circular(8.0),
-                  border: Border.all(color: Colors.grey.shade200),
+                  border: Border.all(color: context.borderSubtle),
                 ),
                 child: Column(
                   children: [
@@ -374,33 +597,32 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                         Icon(
                           Icons.bolt_rounded,
                           size: 20,
-                          color: _bgEnabled ? const Color(0xFF15803D) : Colors.grey.shade600,
+                          color: _bgEnabled ? const Color(0xFF15803D) : context.textMuted,
                         ),
                         const SizedBox(width: 10.0),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
+                              Text(
                                 'Always Run in Background',
                                 style: TextStyle(
                                   fontSize: 13.0,
                                   fontWeight: FontWeight.w700,
-                                  color: Color(0xFF0F172A),
+                                  color: context.textPrimary,
                                 ),
                               ),
                               Text(
                                 _bgEnabled
-                                    ? 'Monitoring SMS & Mail 24/7'
+                                    ? 'Monitoring SMS, Mail & Notifications 24/7'
                                     : 'Paused — enable to catch alerts when closed',
-                                style: TextStyle(fontSize: 11.0, color: Colors.grey.shade600),
+                                style: TextStyle(fontSize: 11.0, color: context.textMuted),
                               ),
                             ],
                           ),
                         ),
                         Switch(
                           value: _bgEnabled,
-                          activeTrackColor: const Color(0xFF0F172A),
                           onChanged: _toggleBackgroundMode,
                         ),
                       ],
@@ -455,32 +677,32 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                             Container(
                               width: 68,
                               height: 68,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFE2E8F0),
+                              decoration: BoxDecoration(
+                                color: context.bgSubtle,
                                 shape: BoxShape.circle,
                               ),
-                              child: const Icon(
+                              child: Icon(
                                 Icons.mark_email_read_outlined,
                                 size: 32,
-                                color: Color(0xFF334155),
+                                color: context.textSecondary,
                               ),
                             ),
                             const SizedBox(height: 16.0),
-                            const Text(
+                            Text(
                               'No unsettled alerts',
                               style: TextStyle(
                                 fontSize: 17.0,
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFF0F172A),
+                                color: context.textPrimary,
                               ),
                             ),
                             const SizedBox(height: 8.0),
                             Text(
-                              'Unique bank debit & credit alerts from SMS and Gmail will show up here for you to add into any Group, Udhaar, Cash, or Splitwise—or decline.',
+                              'Unique bank debit & credit alerts from SMS, Gmail, and Notifications will show up here for you to add into any Group, Udhaar, or Splitwise—or decline.',
                               textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 13.0, color: Colors.grey.shade600),
+                              style: TextStyle(fontSize: 13.0, color: context.textSecondary),
                             ),
-                            if (_hasSmsPermission || gmailEnabled) ...[
+                            if (_hasSmsPermission || gmailEnabled || _notifAccessEnabled) ...[
                               const SizedBox(height: 18.0),
                               OutlinedButton.icon(
                                 onPressed: _isScanning ? null : () => _scanAllSources(),
@@ -514,14 +736,14 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
 
   Widget _buildAlertCard(String userId, UnsettledSmsModel entry) {
     final isDebit = entry.isDebit;
-    final badgeBg = isDebit ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7);
-    final badgeFg = isDebit ? const Color(0xFFDC2626) : const Color(0xFF15803D);
+    final badgeBg = isDebit ? context.negativeBg : context.positiveBg;
+    final badgeFg = isDebit ? context.negativeText : context.positiveText;
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgSurface,
         borderRadius: BorderRadius.circular(8.0),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: context.borderSubtle),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(8.0),
@@ -552,15 +774,15 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 3.0),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
+                      color: context.bgSubtle,
                       borderRadius: BorderRadius.circular(4.0),
                     ),
                     child: Text(
-                      entry.isEmail ? 'MAIL' : 'SMS',
-                      style: const TextStyle(
+                      entry.sourceLabel,
+                      style: TextStyle(
                         fontSize: 10.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF475569),
+                        color: context.textSecondary,
                       ),
                     ),
                   ),
@@ -575,13 +797,13 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                       style: TextStyle(
                         fontSize: 12.0,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade600,
+                        color: context.textMuted,
                       ),
                     ),
                   ),
                   Text(
                     entry.formattedDateTime,
-                    style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                    style: TextStyle(fontSize: 11.5, color: context.textMuted),
                   ),
                 ],
               ),
@@ -592,10 +814,10 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                   Expanded(
                     child: Text(
                       entry.displayTitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                     ),
                   ),
@@ -615,7 +837,7 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                 entry.body,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.0, color: Colors.grey.shade600),
+                style: TextStyle(fontSize: 12.0, color: context.textMuted),
               ),
               const SizedBox(height: 12.0),
               Row(
@@ -632,7 +854,7 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen> {
                         }
                       },
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.grey.shade700,
+                        foregroundColor: context.textSecondary,
                         minimumSize: const Size(0, 40),
                       ),
                       child: const Text('Decline'),

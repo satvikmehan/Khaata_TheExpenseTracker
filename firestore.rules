@@ -29,6 +29,11 @@ service cloud.firestore {
       match /unsettled_sms/{smsId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      // Transaction summary entries: only the account owner can read/write
+      match /transaction_summary/{txId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
     }
     
     // Group helper function: check if authenticated user is a member of the group

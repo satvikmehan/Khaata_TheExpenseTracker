@@ -28,14 +28,23 @@ import 'package:expense_tracker/services/suggestion_service.dart';
 import 'package:expense_tracker/screens/groups/archived_groups_screen.dart';
 import 'package:expense_tracker/screens/sms/unsettled_sms_screen.dart';
 import 'package:expense_tracker/screens/expense/add_transaction_screen.dart';
+import 'package:expense_tracker/models/transaction_summary_model.dart';
+import 'package:expense_tracker/screens/summary/transaction_summary_screen.dart';
+import 'package:expense_tracker/screens/upi/receive_qr_screen.dart';
+import 'package:expense_tracker/services/theme_service.dart';
+import 'package:expense_tracker/services/transaction_summary_service.dart';
+import 'package:expense_tracker/services/upi_service.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    ThemeService.instance.clearMockData();
+    TransactionSummaryService.instance.clearMockData();
     UdhaarService.instance.clearMockData();
     SplitwiseService.instance.clearMockData();
     SmsService.instance.clearMockData();
     SuggestionService.instance.clearMockData();
+    UpiService.instance.clearMockData();
   });
   testWidgets('Khaata app loads phone sign-in screen initially with Google sign-in option', (WidgetTester tester) async {
     // Ensure clean logged-out state
@@ -66,15 +75,25 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    // GroupsScreen should now be displayed with Log Out option
-    expect(find.byTooltip('Log Out'), findsOneWidget);
+    // GroupsScreen should have no AppBar and display floating Menu icon
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.text('Khaata'), findsNothing);
+    expect(find.byKey(const Key('groups_menu_btn')), findsOneWidget);
+    expect(find.byKey(const Key('drawer_profile_btn')), findsNothing);
+
+    // Open left drawer and confirm Log Out and profile header are inside (without "Tap to edit name")
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Log Out'), findsOneWidget);
+    expect(find.byKey(const Key('drawer_profile_btn')), findsOneWidget);
+    expect(find.text('Tap to edit name'), findsNothing);
 
     // Now re-launch/pump app while already logged in:
     // Verify that GroupsScreen is shown immediately on frame 1 without any LoginScreen
     await tester.pumpWidget(const ExpenseTrackerApp());
     await tester.pump();
 
-    expect(find.byTooltip('Log Out'), findsOneWidget);
+    expect(find.byKey(const Key('groups_menu_btn')), findsOneWidget);
     expect(find.text('Mobile Number'), findsNothing);
     expect(find.text('Sign in with Google'), findsNothing);
 
@@ -371,12 +390,21 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    // Verify Satvik is displayed and NO phone number or email is shown under it
-    expect(find.text('Satvik'), findsOneWidget);
+    // Verify AppBar is removed and Satvik is NOT shown on the front screen
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.text('Khaata'), findsNothing);
+    expect(find.text('Satvik'), findsNothing);
     expect(find.text('+919876543210'), findsNothing);
 
-    // Tap on the name to open Edit Name dialog
-    await tester.tap(find.text('Satvik'));
+    // Open left Drawer via floating button -> Satvik is displayed cleanly without "Tap to edit name"
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('drawer_profile_btn')), findsOneWidget);
+    expect(find.text('Tap to edit name'), findsNothing);
+    expect(find.text('Satvik'), findsOneWidget);
+
+    // Tap on the name in sidebar to open Edit Name dialog
+    await tester.tap(find.byKey(const Key('drawer_profile_btn')));
     await tester.pump(const Duration(milliseconds: 200));
 
     // Verify Edit Name dialog appears
@@ -472,6 +500,8 @@ void main() {
 
     // User should be logged in directly with preserved original name "Aman" without any name dialog
     expect(find.text('Welcome to Khaata!'), findsNothing);
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
     expect(find.text('Aman'), findsOneWidget);
 
     await AuthService.instance.logOut();
@@ -509,7 +539,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Vikram is now registered and logged in
+    // Vikram is now registered and logged in (shown in left Drawer)
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
     expect(find.text('Vikram'), findsOneWidget);
 
     await AuthService.instance.logOut();
@@ -733,19 +765,22 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Verify Udhaar button and Log Out button exist in AppBar
-    final udhaarIconFinder = find.byTooltip('Udhaar');
-    final logOutIconFinder = find.byTooltip('Log Out');
-    expect(udhaarIconFinder, findsOneWidget);
-    expect(logOutIconFinder, findsOneWidget);
+    // Open left-side Drawer and verify Udhaar and Log Out items exist inside
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
 
-    // Verify Udhaar icon is positioned to the left of the Log Out icon
-    final udhaarPos = tester.getTopLeft(udhaarIconFinder);
-    final logOutPos = tester.getTopLeft(logOutIconFinder);
-    expect(udhaarPos.dx, lessThan(logOutPos.dx));
+    final udhaarDrawerFinder = find.byKey(const Key('drawer_udhaar_btn'));
+    final logOutDrawerFinder = find.byKey(const Key('drawer_logout_btn'));
+    expect(udhaarDrawerFinder, findsOneWidget);
+    expect(logOutDrawerFinder, findsOneWidget);
 
-    // Tap the Udhaar icon to navigate to UdhaarScreen
-    await tester.tap(udhaarIconFinder);
+    // Verify Udhaar is above Log Out inside the Drawer
+    final udhaarPos = tester.getTopLeft(udhaarDrawerFinder);
+    final logOutPos = tester.getTopLeft(logOutDrawerFinder);
+    expect(udhaarPos.dy, lessThan(logOutPos.dy));
+
+    // Tap Udhaar in drawer to navigate to UdhaarScreen
+    await tester.tap(udhaarDrawerFinder);
     await tester.pumpAndSettle();
 
     expect(find.byType(UdhaarScreen), findsOneWidget);
@@ -793,8 +828,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Open Udhaar Screen -> open Archived to add first entry
-    await tester.tap(find.byTooltip('Udhaar'));
+    // Open Udhaar Screen via left drawer -> open Archived to add first entry
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('drawer_udhaar_btn')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('View Archived (1)'));
@@ -825,9 +862,9 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // Verify front screen now shows amount left: ₹500 in green
-    expect(find.text('₹500'), findsOneWidget);
-    final positiveText = tester.widget<Text>(find.text('₹500'));
+    // Verify front screen now shows amount left: ₹500 in green (summary + contact row)
+    expect(find.text('₹500'), findsWidgets);
+    final positiveText = tester.widget<Text>(find.text('₹500').last);
     expect(positiveText.style?.color, const Color(0xFF16A34A)); // Green
 
     // Click [-] on the front screen to reduce total
@@ -944,8 +981,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Open Udhaar Screen
-    await tester.tap(find.byTooltip('Udhaar'));
+    // Open Udhaar Screen via left drawer
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('drawer_udhaar_btn')));
     await tester.pumpAndSettle();
 
     // Verify ReorderableListView is NOT present, standard ListView is used
@@ -979,8 +1018,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Open Udhaar
-    await tester.tap(find.byTooltip('Udhaar'));
+    // Open Udhaar via left drawer
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('drawer_udhaar_btn')));
     await tester.pumpAndSettle();
 
     // Verify ordering of active non-zero contacts by mod of amount descending;
@@ -1023,11 +1064,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    await tester.tap(find.byTooltip('Udhaar'));
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('drawer_udhaar_btn')));
     await tester.pumpAndSettle();
 
     expect(find.text('Rubal'), findsOneWidget);
-    expect(find.text('₹400'), findsOneWidget);
+    expect(find.text('₹400'), findsWidgets);
 
     // Record -400 so balance becomes 0
     await tester.tap(find.byIcon(Icons.remove).first);
@@ -1058,20 +1101,23 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Verify Splitwise and Udhaar icons exist in AppBar
-    final splitwiseFinder = find.byTooltip('Splitwise');
-    final udhaarFinder = find.byTooltip('Udhaar');
-    final logoutFinder = find.byTooltip('Log Out');
+    // Open left Drawer and verify Splitwise and Udhaar items
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+
+    final splitwiseFinder = find.byKey(const Key('drawer_splitwise_btn'));
+    final udhaarFinder = find.byKey(const Key('drawer_udhaar_btn'));
+    final logoutFinder = find.byKey(const Key('drawer_logout_btn'));
     expect(splitwiseFinder, findsOneWidget);
     expect(udhaarFinder, findsOneWidget);
     expect(logoutFinder, findsOneWidget);
 
-    // Verify Splitwise is positioned beside (to the left of) Udhaar icon
+    // Verify Splitwise is positioned right above Udhaar in Drawer
     final splitwisePos = tester.getTopLeft(splitwiseFinder);
     final udhaarPos = tester.getTopLeft(udhaarFinder);
-    expect(splitwisePos.dx, lessThan(udhaarPos.dx));
+    expect(splitwisePos.dy, lessThan(udhaarPos.dy));
 
-    // Tap Splitwise icon
+    // Tap Splitwise item
     await tester.tap(splitwiseFinder);
     await tester.pumpAndSettle();
 
@@ -1095,8 +1141,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Open Splitwise screen
-    await tester.tap(find.byTooltip('Splitwise'));
+    // Open Splitwise screen via left Drawer
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('drawer_splitwise_btn')));
     await tester.pumpAndSettle();
 
     // Verify no bottom right FAB exists
@@ -1418,11 +1466,15 @@ void main() {
     expect(find.text('Rahul'), findsNothing);
     expect(find.text('Zomato'), findsOneWidget);
 
-    // Settle Zomato into Home Tracker group
+    // Settle Zomato into Home Tracker group (and verify Cash is not offered for auto-detected SMS)
     await tester.tap(find.widgetWithText(ElevatedButton, 'Add to App').first);
     await tester.pumpAndSettle();
 
     expect(find.text('Add Entry to App'), findsOneWidget);
+    expect(find.text('Group'), findsOneWidget);
+    expect(find.text('Udhaar'), findsOneWidget);
+    expect(find.text('Splitwise'), findsOneWidget);
+    expect(find.text('Cash'), findsNothing);
     await tester.tap(find.byKey(const Key('confirm_settle_sms_btn')));
     await tester.pumpAndSettle();
 
@@ -1531,8 +1583,10 @@ void main() {
 
     expect(find.text('All groups are archived'), findsOneWidget);
 
-    // Open ArchivedGroupsScreen and restore
-    await tester.tap(find.byTooltip('Archived Groups'));
+    // Open ArchivedGroupsScreen from left Drawer and restore
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('drawer_archived_groups_btn')));
     await tester.pumpAndSettle();
 
     expect(find.byType(ArchivedGroupsScreen), findsOneWidget);
@@ -1622,6 +1676,933 @@ void main() {
 
     final nameField = tester.widget<TextFormField>(find.byType(TextFormField).first);
     expect(nameField.controller?.text, 'Groceries');
+
+    await AuthService.instance.logOut();
+  });
+
+  test('Email alerts with unsubscribe footer and card usage phrasing parse cleanly, and Notification backup deduplicates with SMS/Mail', () async {
+    final longPad = List.filled(60, 'transaction details').join(' ');
+    final emailParsed = SmsTransactionParser.parse(
+      sender: 'HDFC Bank <alerts@hdfcbank.net>',
+      isEmail: true,
+      body: 'Thank you for using your HDFC Bank Card ending 1234 for Rs 799.00 at Amazon on 28-11-26. $longPad Click here to unsubscribe.',
+    );
+    expect(emailParsed, isNotNull);
+    expect(emailParsed!.type, 'debit');
+    expect(emailParsed.amount, 799.0);
+    expect(emailParsed.accountHint, '1234');
+
+    const uid = 'notif_backup_user';
+    final nowMs = DateTime(2026, 11, 28, 18, 0).millisecondsSinceEpoch;
+
+    // 1. Notification catches missed alert when SMS & Mail haven't arrived
+    final notifAdded = await SmsService.instance.ingestRawMessage(
+      userId: uid,
+      source: 'notification',
+      sender: 'Gmail',
+      body: 'Rs. 799.00 debited from A/c XX1234 at Amazon',
+      timestampMs: nowMs,
+    );
+    expect(notifAdded, true);
+    expect(SmsService.instance.getCachedUnsettled(uid).first.sourceLabel, 'NOTIF');
+
+    // 2. If the same alert later arrives via Email, deduplication skips it
+    final dupEmail = await SmsService.instance.ingestRawMessage(
+      userId: uid,
+      source: 'email',
+      sender: 'HDFC Bank <alerts@hdfcbank.net>',
+      body: 'Dear Customer, INR 799.00 has been debited from account XX1234 at Amazon.',
+      timestampMs: nowMs + 90000,
+      externalId: 'gmail_799_amazon',
+    );
+    expect(dupEmail, false);
+    expect(SmsService.instance.getCachedUnsettled(uid).length, 1);
+  });
+
+  test('Duplicate prevention handles concurrent scans, timestamp drift, and noisy notification senders', () async {
+    const uid = 'dedup_hardening_user';
+    final baseTs = DateTime(2026, 11, 28, 19, 0, 4).millisecondsSinceEpoch;
+
+    // 1. Concurrent Future.wait ingestion across SMS, Email, and Notification creates only 1 entry
+    final results = await Future.wait([
+      SmsService.instance.ingestRawMessage(
+        userId: uid,
+        source: 'sms',
+        sender: 'HDFCBK',
+        body: 'Rs. 450.00 debited from A/c XX5678 at Swiggy UPI Ref 112233445566',
+        timestampMs: baseTs,
+        externalId: 'sms_swiggy_1',
+      ),
+      SmsService.instance.ingestRawMessage(
+        userId: uid,
+        source: 'email',
+        sender: 'alerts@hdfcbank.net',
+        body: 'Dear Customer, Rs. 450.00 has been debited from account XX5678 towards Swiggy Ref 112233445566.',
+        timestampMs: baseTs + 15000,
+        externalId: 'mail_swiggy_1',
+      ),
+      SmsService.instance.ingestRawMessage(
+        userId: uid,
+        source: 'notification',
+        sender: 'HDFC Bank InstaAlerts',
+        body: 'INR 450.00 spent on card XX5678',
+        timestampMs: baseTs + 30000,
+        externalId: 'notif_swiggy_1',
+      ),
+    ]);
+    expect(results.where((added) => added).length, 1);
+    expect(SmsService.instance.getCachedUnsettled(uid).length, 1);
+
+    // 2. Same-channel live broadcast vs inbox scan crossing a 5-second bucket boundary is deduplicated
+    final liveBroadcast = await SmsService.instance.ingestRawSms(
+      userId: uid,
+      sender: 'ICICIB',
+      body: 'Rs 1200.00 debited from A/c XX9900 at Zomato',
+      timestampMs: baseTs,
+      smsId: 'live_${baseTs}_icici',
+    );
+    expect(liveBroadcast, true);
+
+    final inboxScanDrift = await SmsService.instance.ingestRawSms(
+      userId: uid,
+      sender: 'ICICIB',
+      body: 'Rs 1200.00 debited from A/c XX9900 at Zomato',
+      timestampMs: baseTs + 6000,
+      smsId: 'inbox_${baseTs + 6000}_icici',
+    );
+    expect(inboxScanDrift, false);
+    expect(SmsService.instance.getCachedUnsettled(uid).length, 2);
+  });
+
+  test('UpiService validates UPI IDs, persists per-user settings, and builds valid UPI URIs', () async {
+    expect(UpiService.isValidUpiId('satvik@okicici'), true);
+    expect(UpiService.isValidUpiId('9876543210@ybl'), true);
+    expect(UpiService.isValidUpiId('invalid_upi'), false);
+    expect(UpiService.isValidUpiId('@okaxis'), false);
+
+    await UpiService.instance.saveUpiSettings(
+      userId: 'upi_user_1',
+      upiId: 'satvik@okicici',
+      payeeName: 'Satvik Mehan',
+    );
+    expect(UpiService.instance.getUpiId('upi_user_1'), 'satvik@okicici');
+    expect(UpiService.instance.getPayeeName('upi_user_1'), 'Satvik Mehan');
+
+    final uri = UpiService.buildUpiUri(
+      upiId: 'satvik@okicici',
+      payeeName: 'Satvik Mehan',
+      amount: 450,
+      note: 'Goa Trip',
+    );
+    expect(
+      uri,
+      'upi://pay?pa=satvik%40okicici&pn=Satvik%20Mehan&cu=INR&am=450.00&tn=Goa%20Trip',
+    );
+  });
+
+  testWidgets('ReceiveQrScreen saves UPI ID, updates live QR & card amount, and integrates into Splitwise with editable amount', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    await AuthService.instance.sendOtp(rawPhoneNumber: '9444455555', onCodeSent: (_) {}, onError: (_) {});
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'Satvik');
+
+    // 1. Verify front screen uses floating menu button without AppBar, then open ReceiveQrScreen from Drawer
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byKey(const Key('groups_menu_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('groups_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('groups_receive_qr_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ReceiveQrScreen), findsOneWidget);
+    expect(find.byKey(const Key('upi_id_input')), findsOneWidget);
+
+    // Invalid UPI validation feedback
+    await tester.enterText(find.byKey(const Key('upi_id_input')), 'bad_upi');
+    await tester.tap(find.byKey(const Key('save_upi_btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Enter a valid UPI ID'), findsOneWidget);
+
+    // Save valid UPI ID
+    await tester.enterText(find.byKey(const Key('upi_id_input')), 'satvik@okaxis');
+    await tester.tap(find.byKey(const Key('save_upi_btn')));
+    await tester.pumpAndSettle();
+
+    expect(UpiService.instance.getUpiId(user.id), 'satvik@okaxis');
+    expect(find.byKey(const Key('appbar_share_qr_btn')), findsOneWidget);
+    expect(find.byKey(const Key('upi_qr_code_view')), findsOneWidget);
+
+    // Enter amount 250 -> card and QR URI update dynamically
+    await tester.enterText(find.byKey(const Key('qr_amount_input')), '250');
+    await tester.pumpAndSettle();
+    expect(find.text('₹250'), findsOneWidget);
+    var qrSemantics = tester.widget<Semantics>(find.byKey(const Key('upi_qr_semantics')));
+    expect(qrSemantics.properties.label, contains('pa=satvik%40okaxis'));
+    expect(qrSemantics.properties.label, contains('am=250.00'));
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('share_qr_image_btn')),
+      200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('share_qr_image_btn')), findsOneWidget);
+
+    // Return to GroupsScreen, create Splitwise party & open Rahul's QR button
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    final party = await SplitwiseService.instance.createGroup(
+      userId: user.id,
+      name: 'Dinner Night',
+      date: DateTime(2026, 11, 29),
+      members: ['Satvik', 'Rahul'],
+    );
+    await SplitwiseService.instance.addExpense(
+      userId: user.id,
+      groupId: party.id,
+      description: 'Pizza',
+      amount: 1000,
+      paidBy: 'Satvik',
+      involvedMembers: ['Satvik', 'Rahul'],
+      date: DateTime(2026, 11, 29),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: SplitwiseGroupScreen(group: party)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('splitwise_appbar_qr_btn')), findsOneWidget);
+    expect(find.byKey(const Key('splitwise_appbar_transfer_btn')), findsNothing);
+    expect(find.byKey(const Key('splitwise_qr_Rahul')), findsOneWidget);
+
+    // Tap Rahul's QR button -> opens ReceiveQrScreen pre-filled with 500
+    await tester.tap(find.byKey(const Key('splitwise_qr_Rahul')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ReceiveQrScreen), findsOneWidget);
+    expect(find.text('Requested from Rahul'), findsOneWidget);
+    expect(find.text('₹500'), findsOneWidget);
+
+    // Edit amount inside Splitwise QR flow from 500 -> 350
+    await tester.enterText(find.byKey(const Key('qr_amount_input')), '350');
+    await tester.pumpAndSettle();
+    expect(find.text('₹350'), findsOneWidget);
+    qrSemantics = tester.widget<Semantics>(find.byKey(const Key('upi_qr_semantics')));
+    expect(qrSemantics.properties.label, contains('am=350.00'));
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Completed Splitwise party keeps QR & adds Transfer shortcut to Udhaar and Group', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    await AuthService.instance.sendOtp(rawPhoneNumber: '9333399999', onCodeSent: (_) {}, onError: (_) {});
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'Satvik');
+
+    final frontGroup = await GroupService.instance.createGroup(
+      name: 'Monthly Tracker',
+      userId: user.id,
+      maxMembers: 1,
+    );
+
+    final party = await SplitwiseService.instance.createGroup(
+      userId: user.id,
+      name: 'Weekend Trip',
+      date: DateTime(2026, 11, 29),
+      members: ['Satvik', 'Rahul'],
+    );
+    await SplitwiseService.instance.addExpense(
+      userId: user.id,
+      groupId: party.id,
+      description: 'Fuel',
+      amount: 1000,
+      paidBy: 'Satvik',
+      involvedMembers: ['Satvik', 'Rahul'],
+      date: DateTime(2026, 11, 29),
+    );
+    await SplitwiseService.instance.markGroupDone(userId: user.id, groupId: party.id);
+
+    final doneParty = SplitwiseService.instance
+        .getCachedGroups(user.id, status: 'done')
+        .firstWhere((g) => g.id == party.id);
+
+    await tester.pumpWidget(MaterialApp(home: SplitwiseGroupScreen(group: doneParty)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('COMPLETED'), findsOneWidget);
+    expect(find.byKey(const Key('splitwise_appbar_qr_btn')), findsOneWidget);
+    expect(find.byKey(const Key('splitwise_appbar_transfer_btn')), findsNothing);
+    expect(find.byKey(const Key('splitwise_qr_Rahul')), findsOneWidget);
+    expect(find.byKey(const Key('splitwise_transfer_Rahul')), findsOneWidget);
+    expect(find.byKey(const Key('splitwise_transfer_Satvik')), findsOneWidget);
+
+    // 0. Tapping person's name shows net spend breakdown (e.g. Satvik paid ₹1000, gets ₹500 -> net ₹500)
+    await tester.tap(find.text('Satvik'));
+    await tester.pumpAndSettle();
+    expect(find.text('NET AMOUNT SPENT IN PARTY'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('person_breakdown_net_spend'))).data,
+      '₹500',
+    );
+    expect(find.textContaining('Paid ₹1000 − Gets back ₹500 = Net spend ₹500'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // 1. Transfer Rahul's ₹500 directly to Udhaar only (no Group/Cash chips)
+    await tester.tap(find.byKey(const Key('splitwise_transfer_Rahul')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Transfer to Udhaar'), findsWidgets);
+    expect(find.text('Group'), findsNothing);
+    expect(find.text('Cash'), findsNothing);
+    expect(find.text('Create & add to "Rahul"'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirm_transfer_amount_btn')));
+    await tester.pumpAndSettle();
+
+    final udhaarPersons = UdhaarService.instance.getCachedPersons(user.id);
+    expect(udhaarPersons.any((p) => p.name == 'Rahul' && p.total == 500.0), true);
+
+    // 2. Owner ("Satvik") row transfers Satvik's net spend (₹500) directly to any Group
+    await tester.tap(find.byKey(const Key('splitwise_transfer_Satvik')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Transfer Net Spend to Group'), findsOneWidget);
+    expect(find.byKey(const Key('transfer_group_dropdown')), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('transfer_amount_input')), '250');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm_transfer_amount_btn')));
+    await tester.pumpAndSettle();
+
+    final month = await ExpenseService.instance.getOrCreateActiveMonth(frontGroup.id);
+    final txs = await ExpenseService.instance.getTransactionsOnce(frontGroup.id, month.id);
+    expect(txs.any((t) => t.amount == 250.0 && t.name.contains('Weekend Trip')), true);
+
+    await AuthService.instance.logOut();
+  });
+
+  test('UdhaarService.buildReadableStatement filters date range cleanly for single contact and all contacts', () async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'StatementUser');
+
+    final rahul = await UdhaarService.instance.addPerson(userId: user.id, name: 'Rahul');
+    final aman = await UdhaarService.instance.addPerson(userId: user.id, name: 'Aman');
+
+    await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: rahul.id,
+      type: '+',
+      amount: 500,
+      note: 'Lunch',
+      date: DateTime(2026, 11, 5),
+    );
+    await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: rahul.id,
+      type: '-',
+      amount: 150,
+      note: 'Cash back',
+      date: DateTime(2026, 11, 20),
+    );
+    await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: aman.id,
+      type: '-',
+      amount: 300,
+      note: 'Cab share',
+      date: DateTime(2026, 11, 18),
+    );
+
+    final rahulTxs = await UdhaarService.instance.getTransactionsOnce(user.id, rahul.id);
+    final amanTxs = await UdhaarService.instance.getTransactionsOnce(user.id, aman.id);
+
+    // Filter 10 Nov -> 25 Nov excludes 05 Nov Rahul lunch
+    final allText = UdhaarService.buildReadableStatement(
+      personTransactions: {rahul: rahulTxs, aman: amanTxs},
+      fromDate: DateTime(2026, 11, 10),
+      tillDate: DateTime(2026, 11, 25),
+      isSinglePerson: false,
+    );
+    expect(allText, contains('Udhaar Statement (All Contacts)'));
+    expect(allText, contains('10 Nov 2026 to 25 Nov 2026'));
+    expect(allText, isNot(contains('Lunch')));
+    expect(allText, contains('Cash back'));
+    expect(allText, contains('Cab share'));
+    expect(allText, contains('Total Given (+): ₹0 | Received (-): ₹450'));
+
+    // Single person statement includes overall net summary
+    final rahulText = UdhaarService.buildReadableStatement(
+      personTransactions: {rahul: rahulTxs},
+      fromDate: DateTime(2026, 11, 1),
+      tillDate: DateTime(2026, 11, 25),
+      isSinglePerson: true,
+    );
+    expect(rahulText, contains('Udhaar Statement — Rahul'));
+    expect(rahulText, contains('05 Nov 2026 | + ₹500 (Lunch)'));
+    expect(rahulText, contains('20 Nov 2026 | - ₹150 (Cash back)'));
+    expect(rahulText, contains('Current Total Balance: ₹350 (You will get)'));
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('UdhaarScreen shows top net summary without AppBar share and opens per-contact share on click', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'ShareTester');
+
+    final rahul = await UdhaarService.instance.addPerson(userId: user.id, name: 'Rahul');
+    await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: rahul.id,
+      type: '+',
+      amount: 800,
+      note: 'Trip advance',
+      date: DateTime(2026, 11, 15),
+    );
+    final aman = await UdhaarService.instance.addPerson(userId: user.id, name: 'Aman');
+    await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: aman.id,
+      type: '-',
+      amount: 300,
+      note: 'Dinner owe',
+      date: DateTime(2026, 11, 16),
+    );
+
+    await tester.pumpWidget(const MaterialApp(home: UdhaarScreen()));
+    await tester.pumpAndSettle();
+
+    // No Share button on UdhaarScreen AppBar; top Net Summary shows NET TO RECEIVE ₹500
+    expect(find.byKey(const Key('udhaar_share_statement_btn')), findsNothing);
+    expect(find.byKey(const Key('udhaar_net_summary_card')), findsOneWidget);
+    expect(find.text('NET TO RECEIVE'), findsOneWidget);
+    expect(find.text('₹500'), findsOneWidget);
+    expect(find.text('To Receive: ₹800'), findsOneWidget);
+    expect(find.text('To Give: ₹300'), findsOneWidget);
+
+    // Tap Rahul contact to open UdhaarDetailScreen -> per-contact Share button is present
+    await tester.tap(find.text('Rahul'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('udhaar_detail_share_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('udhaar_detail_share_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Share Rahul Statement'), findsOneWidget);
+    expect(find.byKey(const Key('udhaar_share_from_btn')), findsOneWidget);
+    expect(find.byKey(const Key('udhaar_share_till_btn')), findsOneWidget);
+    expect(find.byKey(const Key('udhaar_copy_text_btn')), findsOneWidget);
+    expect(find.byKey(const Key('udhaar_share_text_btn')), findsOneWidget);
+
+    final previewWidget = tester.widget<SelectableText>(
+      find.byKey(const Key('udhaar_statement_preview')),
+    );
+    expect(previewWidget.data, contains('Udhaar Statement — Rahul'));
+    expect(previewWidget.data, contains('Trip advance'));
+    expect(previewWidget.data, contains('₹800'));
+
+    // Switch to Page Picture mode -> renders whole-page UI snapshot card for selected dates
+    expect(find.byKey(const Key('share_mode_image')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('share_mode_image')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('udhaar_share_image_btn')), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('udhaar_picture_net_text'))).data,
+      '₹800',
+    );
+    expect(find.text('History of Transactions'), findsWidgets);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('UdhaarDetailScreen allows editing an entry amount, note, and type', (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(smsCode: '123456', name: 'EditTester');
+
+    final papa = await UdhaarService.instance.addPerson(userId: user.id, name: 'Papa');
+    final tx = await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: papa.id,
+      type: '+',
+      amount: 3500,
+      note: 'Jio Recharge',
+      date: DateTime(2026, 11, 28),
+    );
+
+    await tester.pumpWidget(MaterialApp(home: UdhaarDetailScreen(person: papa)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Jio Recharge'), findsOneWidget);
+    expect(find.text('+₹3500'), findsWidgets);
+
+    // Tap edit icon on the entry
+    await tester.tap(find.byKey(Key('edit_udhaar_tx_${tx.id}')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit Entry'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('edit_udhaar_amount_input')), '4000');
+    await tester.enterText(find.byKey(const Key('edit_udhaar_note_input')), 'Annual Recharge');
+    await tester.tap(find.byKey(const Key('save_udhaar_tx_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Annual Recharge'), findsOneWidget);
+    expect(find.text('Jio Recharge'), findsNothing);
+    expect(find.text('₹4000'), findsOneWidget);
+
+    // Open shareable QR generator from Udhaar contact
+    await UpiService.instance.saveUpiSettings(
+      userId: user.id,
+      upiId: 'satvik@okaxis',
+      payeeName: 'EditTester',
+    );
+    expect(find.byKey(const Key('udhaar_detail_qr_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('udhaar_detail_qr_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ReceiveQrScreen), findsOneWidget);
+    expect(find.text('Requested from Papa'), findsOneWidget);
+    expect(find.text('₹4000'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('qr_amount_input')), '1500');
+    await tester.pumpAndSettle();
+    expect(find.text('₹1500'), findsOneWidget);
+    expect(find.byKey(const Key('appbar_share_qr_btn')), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Same-time cross-channel dedup collapses Axis SMS helpline & Email into 1 enriched entry and exposes toggle',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'DedupTester',
+    );
+    final userId = user.id;
+    final ts = DateTime(2026, 11, 29, 14, 11).millisecondsSinceEpoch;
+
+    // 1. Axis SMS with trailing helpline number + Axis Mail with UPI payee
+    final smsAdded = await SmsService.instance.ingestRawMessage(
+      userId: userId,
+      source: 'sms',
+      sender: 'AX-AXISBK-S',
+      body:
+          'INR 1.00 debited from A/c no. XX9217 on 29-11-26 at 14:11:05. Not you? Call 919951860002 Axis Bank',
+      timestampMs: ts,
+      externalId: 'axis_sms_1',
+    );
+    expect(smsAdded, true);
+
+    final mailAdded = await SmsService.instance.ingestRawMessage(
+      userId: userId,
+      source: 'email',
+      sender: 'alerts@axis.bank.in',
+      body:
+          'INR 1.00 was debited from your A/c no. XX9217. Transaction Info: UPI/P2A/669903161291/RITVIK MEHAN',
+      timestampMs: ts,
+      externalId: 'axis_mail_1',
+    );
+    // Deduplicated and upgraded in place instead of creating a second row
+    expect(mailAdded, false);
+
+    final unsettled = SmsService.instance.getCachedUnsettled(userId);
+    expect(unsettled.length, 1);
+    expect(unsettled.first.merchantOrParty.toLowerCase(), contains('ritvik mehan'));
+
+    // 2. Toggle option is present in UnsettledSmsScreen and disables same-time non-matching party dedup
+    await tester.pumpWidget(const MaterialApp(home: UnsettledSmsScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('same_time_dedup_switch')), findsOneWidget);
+    expect(SmsService.instance.sameTimeDedupEnabled, true);
+
+    await tester.ensureVisible(find.byKey(const Key('same_time_dedup_switch')));
+    await tester.tap(find.byKey(const Key('same_time_dedup_switch')));
+    await tester.pumpAndSettle();
+    expect(SmsService.instance.sameTimeDedupEnabled, false);
+
+    // Same timestamp with completely distinct merchants stays separate when disabled
+    final ts2 = DateTime(2026, 11, 29, 15, 20).millisecondsSinceEpoch;
+    expect(
+      await SmsService.instance.ingestRawMessage(
+        userId: userId,
+        source: 'sms',
+        sender: 'HDFCBK',
+        body: 'Rs 50.00 debited from A/c XX9217 at Zomato',
+        timestampMs: ts2,
+        externalId: 'axis_sms_2',
+      ),
+      true,
+    );
+    expect(
+      await SmsService.instance.ingestRawMessage(
+        userId: userId,
+        source: 'email',
+        sender: 'alerts@hdfcbank.net',
+        body: 'Rs 50.00 was debited from your A/c XX9217 at Amazon',
+        timestampMs: ts2,
+        externalId: 'axis_mail_2',
+      ),
+      true,
+    );
+    expect(SmsService.instance.getCachedUnsettled(userId).length, 3);
+
+    // Re-enabling same-time guard collapses existing stored same-time duplicates cleanly
+    await tester.ensureVisible(find.byKey(const Key('same_time_dedup_switch')));
+    await tester.tap(find.byKey(const Key('same_time_dedup_switch')));
+    await tester.pumpAndSettle();
+    expect(SmsService.instance.sameTimeDedupEnabled, true);
+    expect(SmsService.instance.getCachedUnsettled(userId).length, 2);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Sidebar Dark Mode toggle next to profile switches app theme and persists',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'Satvik',
+    );
+
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pumpAndSettle();
+
+    MaterialApp appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(appWidget.themeMode, ThemeMode.light);
+    expect(ThemeService.instance.isDarkMode, false);
+
+    // Open left sidebar drawer
+    final scaffoldState = tester.firstState<ScaffoldState>(find.byType(Scaffold));
+    scaffoldState.openDrawer();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('drawer_profile_btn')), findsOneWidget);
+    expect(find.byKey(const Key('drawer_theme_toggle_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('drawer_theme_toggle_btn')));
+    await tester.pumpAndSettle();
+
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(appWidget.themeMode, ThemeMode.dark);
+    expect(ThemeService.instance.isDarkMode, true);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('app_dark_mode'), true);
+
+    // Toggle back to light mode
+    await tester.tap(find.byKey(const Key('drawer_theme_toggle_btn')));
+    await tester.pumpAndSettle();
+
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(appWidget.themeMode, ThemeMode.light);
+    expect(ThemeService.instance.isDarkMode, false);
+
+    await AuthService.instance.logOut();
+  });
+
+  test('TransactionSummaryService computes week, month, year, lifetime totals, rolls over monthly, and infers categories', () async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'SummaryTester',
+    );
+    final uid = user.id;
+
+    // Categories include food, clothes, entertainment, and miscellaneous with icons
+    expect(TransactionCategory.all.length, greaterThanOrEqualTo(15));
+    expect(TransactionCategory.byId('unknown_x'), TransactionCategory.miscellaneous);
+    expect(TransactionCategory.inferFromText('Zomato Dinner'), TransactionCategory.food);
+    expect(TransactionCategory.inferFromText('Myntra Shirt'), TransactionCategory.clothes);
+    expect(TransactionCategory.inferFromText('PVR Movie'), TransactionCategory.entertainment);
+    expect(TransactionCategory.inferFromText('Random Stuff'), TransactionCategory.miscellaneous);
+
+    // Same week (29 Nov 2026 Sunday, week starts Mon 23 Nov 2026)
+    await TransactionSummaryService.instance.addTransaction(
+      userId: uid,
+      title: 'Dosa Lunch',
+      amount: 200,
+      categoryId: TransactionCategory.food.id,
+      date: DateTime(2026, 11, 29),
+    );
+    // Earlier in Nov 2026 (same month & year, previous week)
+    await TransactionSummaryService.instance.addTransaction(
+      userId: uid,
+      title: 'Denim Jacket',
+      amount: 1500,
+      categoryId: TransactionCategory.clothes.id,
+      date: DateTime(2026, 11, 5),
+    );
+    // Earlier in 2026 (different month, same year)
+    await TransactionSummaryService.instance.addTransaction(
+      userId: uid,
+      title: 'Concert Tickets',
+      amount: 800,
+      categoryId: TransactionCategory.entertainment.id,
+      date: DateTime(2026, 9, 12),
+    );
+    // Previous year (lifetime only)
+    await TransactionSummaryService.instance.addTransaction(
+      userId: uid,
+      title: 'Misc Item',
+      amount: 3000,
+      categoryId: TransactionCategory.miscellaneous.id,
+      date: DateTime(2025, 12, 20),
+    );
+
+    final all = TransactionSummaryService.instance.getCachedTransactions(uid);
+    final novRef = DateTime(2026, 11, 29);
+    final novTotals = TransactionSummaryService.calculateTotals(all, referenceNow: novRef);
+
+    expect(novTotals.weekTotal, 200);
+    expect(novTotals.monthTotal, 1700);
+    expect(novTotals.yearTotal, 2500);
+    expect(novTotals.lifetimeTotal, 5500);
+
+    // When a new month arrives (e.g. 2 Dec 2026), monthly & weekly roll over cleanly while yearly & lifetime stay
+    final decRef = DateTime(2026, 12, 2);
+    final decTotals = TransactionSummaryService.calculateTotals(all, referenceNow: decRef);
+    expect(decTotals.weekTotal, 0);
+    expect(decTotals.monthTotal, 0);
+    expect(decTotals.yearTotal, 2500);
+    expect(decTotals.lifetimeTotal, 5500);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Transaction Summary tab supports manual entries, editing, group entry transfers, and sidebar navigation',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'SummaryUiUser',
+    );
+    final group = await GroupService.instance.createGroup(
+      name: 'Outing Food',
+      userId: user.id,
+    );
+    final month = await ExpenseService.instance.getOrCreateActiveMonth(group.id);
+    final today = DateTime.now();
+
+    await ExpenseService.instance.addTransaction(
+      groupId: group.id,
+      monthId: month.id,
+      name: 'Cold Coffee',
+      amount: 120,
+      type: 'expense',
+      date: today,
+      createdBy: user.id,
+    );
+
+    // 1. In ExpenseHomeScreen, swiping left opens Transfer to Summary menu cleanly without deleting
+    await tester.pumpWidget(MaterialApp(home: ExpenseHomeScreen(group: group)));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.text('Cold Coffee'), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer to Summary'), findsWidgets);
+
+    // Cancel first to verify entry stayed in group, then transfer via tap -> options sheet
+    await tester.tap(find.byIcon(Icons.close).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Cold Coffee'), findsOneWidget);
+
+    await tester.tap(find.text('Cold Coffee'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('tx_transfer_to_summary_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tx_transfer_to_summary_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Transfer to Summary'), findsWidgets);
+    await tester.tap(find.byKey(const Key('summary_entry_save_btn')));
+    await tester.pumpAndSettle();
+
+    expect(
+      TransactionSummaryService.instance.getCachedTransactions(user.id).length,
+      1,
+    );
+
+    // 2. Navigate via sidebar Drawer "Transaction Summary" tab on GroupsScreen
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pumpAndSettle();
+
+    final scaffoldState = tester.firstState<ScaffoldState>(find.byType(Scaffold));
+    scaffoldState.openDrawer();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('drawer_transaction_summary_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('drawer_transaction_summary_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TransactionSummaryScreen), findsOneWidget);
+    expect(find.text('Transaction Summary'), findsOneWidget);
+    expect(find.text('THIS WEEK'), findsOneWidget);
+    expect(find.text('Cold Coffee'), findsOneWidget);
+    expect(find.text('₹120'), findsWidgets);
+
+    // 3. Add a manual entry under Entertainment
+    await tester.tap(find.byKey(const Key('summary_add_manual_btn')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('summary_entry_title_input')),
+      'Movie Night',
+    );
+    await tester.enterText(
+      find.byKey(const Key('summary_entry_amount_input')),
+      '300',
+    );
+    await tester.ensureVisible(
+      find.byKey(const Key('summary_cat_option_entertainment')),
+    );
+    await tester.tap(find.byKey(const Key('summary_cat_option_entertainment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('summary_entry_save_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Movie Night'), findsOneWidget);
+    expect(find.text('₹420'), findsWidgets);
+
+    // 4. Edit existing summary entry
+    await tester.tap(find.text('Movie Night'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit Summary Entry'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('summary_entry_amount_input')),
+      '380',
+    );
+    await tester.tap(find.byKey(const Key('summary_entry_save_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('₹500'), findsWidgets);
+
+    // Selecting a category updates the top hero total as well
+    await tester.tap(find.byKey(const Key('summary_cat_filter_entertainment')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹380');
+    await tester.tap(find.byKey(const Key('summary_cat_filter_all')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹500');
+
+    // 5. Add a past-month & past-year entry, then cycle top-right button Week -> Month -> Year -> Lifetime
+    await TransactionSummaryService.instance.addTransaction(
+      userId: user.id,
+      title: 'Old Shirt',
+      amount: 700,
+      categoryId: TransactionCategory.clothes.id,
+      date: DateTime(today.year - 1, 6, 15),
+    );
+    await tester.pumpAndSettle();
+
+    // Currently THIS WEEK -> shows ₹500
+    expect(find.text('THIS WEEK'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹500');
+
+    // Choose Past Week via past picker -> ₹0
+    await tester.tap(find.byKey(const Key('summary_past_period_picker_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Select Week'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('past_period_option_1')));
+    await tester.pumpAndSettle();
+    expect(find.text('PAST WEEK'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹0');
+
+    // Step forward back to THIS WEEK
+    await tester.tap(find.byKey(const Key('summary_next_period_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('THIS WEEK'), findsOneWidget);
+
+    // Cycle top-right button: Week -> Month -> Year -> Lifetime -> Week
+    await tester.tap(find.byKey(const Key('summary_cycle_period_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('THIS MONTH'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('summary_cycle_period_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('THIS YEAR'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹500');
+
+    // Pick past year -> shows ₹700 Old Shirt
+    await tester.tap(find.byKey(const Key('summary_prev_period_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('PAST YEAR'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹700');
+    expect(find.text('Old Shirt'), findsOneWidget);
+
+    // Cycle to LIFETIME -> shows ₹1,200 across both years
+    await tester.tap(find.byKey(const Key('summary_cycle_period_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('LIFETIME'), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹1,200');
+
+    // Cycle back to THIS WEEK
+    await tester.tap(find.byKey(const Key('summary_cycle_period_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('THIS WEEK'), findsOneWidget);
+
+    // 6. Open From Groups picker inside Transaction Summary, close it, then slide-to-delete Movie Night
+    await tester.tap(find.byKey(const Key('summary_from_groups_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Transfer from Groups'), findsOneWidget);
+    expect(find.text('Transferred'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.close).first);
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.text('Movie Night'), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Summary Entry?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Movie Night'), findsNothing);
+    expect(tester.widget<Text>(find.byKey(const Key('summary_active_total_text'))).data, '₹120');
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets('Dark Mode renders Summary, Udhaar, and Unsettled screens natively without errors',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'DarkTester',
+    );
+    await ThemeService.instance.setDarkMode(true);
+
+    await TransactionSummaryService.instance.addTransaction(
+      userId: user.id,
+      title: 'Dark Dinner',
+      amount: 250,
+      categoryId: TransactionCategory.food.id,
+      date: DateTime.now(),
+    );
+
+    await tester.pumpWidget(const ExpenseTrackerApp());
+    await tester.pumpAndSettle();
+
+    // Navigate to Transaction Summary under Dark Theme
+    var scaffoldState = tester.firstState<ScaffoldState>(find.byType(Scaffold));
+    scaffoldState.openDrawer();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('drawer_transaction_summary_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Dark Dinner'), findsOneWidget);
+
+    // Navigate back and open Udhaar in Dark Theme
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    scaffoldState = tester.firstState<ScaffoldState>(find.byType(Scaffold));
+    scaffoldState.openDrawer();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('drawer_udhaar_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Udhaar'), findsOneWidget);
 
     await AuthService.instance.logOut();
   });

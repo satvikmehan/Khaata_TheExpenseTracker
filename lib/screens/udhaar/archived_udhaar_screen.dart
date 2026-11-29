@@ -4,6 +4,7 @@ import '../../models/udhaar_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/suggestion_service.dart';
 import '../../services/udhaar_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
 import 'udhaar_detail_screen.dart';
 
@@ -30,7 +31,7 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16.0)),
       ),
@@ -121,19 +122,19 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 14.0),
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade300),
+                          border: Border.all(color: context.borderStrong),
                           borderRadius: BorderRadius.circular(8.0),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.calendar_today_outlined, size: 18.0, color: Color(0xFF0F172A)),
+                            Icon(Icons.calendar_today_outlined, size: 18.0, color: context.textPrimary),
                             const SizedBox(width: 10.0),
                             Text(
                               DateFormat('dd MMM yyyy').format(selectedDate),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14.0,
                                 fontWeight: FontWeight.w500,
-                                color: Color(0xFF0F172A),
+                                color: context.textPrimary,
                               ),
                             ),
                             const Spacer(),
@@ -142,7 +143,7 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
                               style: TextStyle(
                                 fontSize: 12.0,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.blue.shade700,
+                                color: context.textSecondary,
                               ),
                             ),
                           ],
@@ -218,9 +219,9 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
   Widget _buildPersonCard(BuildContext context, UdhaarPersonModel person) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgSurface,
         borderRadius: BorderRadius.circular(8.0),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: context.borderSubtle),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
@@ -241,10 +242,10 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
                   children: [
                     Text(
                       person.name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2.0),
@@ -253,7 +254,7 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
                       style: TextStyle(
                         fontSize: 11.0,
                         fontWeight: FontWeight.w500,
-                        color: Colors.grey.shade500,
+                        color: context.textMuted,
                       ),
                     ),
                   ],
@@ -264,39 +265,39 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Material(
-                  color: const Color(0xFFFEE2E2),
+                  color: context.negativeBg,
                   borderRadius: BorderRadius.circular(6.0),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(6.0),
                     onTap: () => _showTransactionDialog(person: person, type: '-'),
-                    child: const Padding(
-                      padding: EdgeInsets.all(6.0),
-                      child: Icon(Icons.remove, size: 18.0, color: Color(0xFFDC2626)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6.0),
+                      child: Icon(Icons.remove, size: 18.0, color: context.negativeText),
                     ),
                   ),
                 ),
                 Container(
                   constraints: const BoxConstraints(minWidth: 70),
                   padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                  child: const Text(
+                  child: Text(
                     '₹0',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 16.0,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF0F172A),
+                      color: context.textPrimary,
                     ),
                   ),
                 ),
                 Material(
-                  color: const Color(0xFFDCFCE7),
+                  color: context.positiveBg,
                   borderRadius: BorderRadius.circular(6.0),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(6.0),
                     onTap: () => _showTransactionDialog(person: person, type: '+'),
-                    child: const Padding(
-                      padding: EdgeInsets.all(6.0),
-                      child: Icon(Icons.add, size: 18.0, color: Color(0xFF16A34A)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6.0),
+                      child: Icon(Icons.add, size: 18.0, color: context.positiveStrong),
                     ),
                   ),
                 ),
@@ -316,7 +317,7 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.bgPage,
       appBar: AppBar(
         title: const Text('Archived Udhaar (₹0)'),
       ),
@@ -335,21 +336,21 @@ class _ArchivedUdhaarScreenState extends State<ArchivedUdhaarScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.archive_outlined, size: 48, color: Colors.grey.shade400),
+                    Icon(Icons.archive_outlined, size: 48, color: context.textMuted),
                     const SizedBox(height: 12.0),
-                    const Text(
+                    Text(
                       'No archived Udhaar contacts',
                       style: TextStyle(
                         fontSize: 16.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 6.0),
                     Text(
                       'Contacts whose balance reaches ₹0 automatically appear here.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13.0, color: Colors.grey.shade600),
+                      style: TextStyle(fontSize: 13.0, color: context.textSecondary),
                     ),
                   ],
                 ),

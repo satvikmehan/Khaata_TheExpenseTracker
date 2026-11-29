@@ -6,6 +6,7 @@ import '../../models/cash_transaction_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/cash_service.dart';
 import '../../services/suggestion_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
 
 class AddCashDialog extends StatefulWidget {
@@ -72,11 +73,7 @@ class _AddCashDialogState extends State<AddCashDialog> {
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: Color(0xFF0F172A),
-              onPrimary: Colors.white,
-              onSurface: Color(0xFF0F172A),
-            ),
+            colorScheme: context.datePickerColorScheme,
           ),
           child: child!,
         );
@@ -157,7 +154,7 @@ class _AddCashDialogState extends State<AddCashDialog> {
     final isDeposit = _type == 'deposit';
 
     return Dialog(
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6.0)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
@@ -215,10 +212,10 @@ class _AddCashDialogState extends State<AddCashDialog> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10.0),
                             decoration: BoxDecoration(
-                              color: isDeposit ? const Color(0xFF15803D) : const Color(0xFFF1F5F9),
+                              color: isDeposit ? const Color(0xFF15803D) : context.bgSubtle,
                               borderRadius: BorderRadius.circular(4.0),
                               border: Border.all(
-                                color: isDeposit ? const Color(0xFF15803D) : Colors.grey.shade300,
+                                color: isDeposit ? const Color(0xFF15803D) : context.borderStrong,
                               ),
                             ),
                             child: Center(
@@ -227,7 +224,7 @@ class _AddCashDialogState extends State<AddCashDialog> {
                                 style: TextStyle(
                                   fontSize: 13.0,
                                   fontWeight: FontWeight.w700,
-                                  color: isDeposit ? Colors.white : Colors.grey.shade700,
+                                  color: isDeposit ? Colors.white : context.textSecondary,
                                 ),
                               ),
                             ),
@@ -242,10 +239,10 @@ class _AddCashDialogState extends State<AddCashDialog> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10.0),
                             decoration: BoxDecoration(
-                              color: !isDeposit ? const Color(0xFFDC2626) : const Color(0xFFF1F5F9),
+                              color: !isDeposit ? const Color(0xFFDC2626) : context.bgSubtle,
                               borderRadius: BorderRadius.circular(4.0),
                               border: Border.all(
-                                color: !isDeposit ? const Color(0xFFDC2626) : Colors.grey.shade300,
+                                color: !isDeposit ? const Color(0xFFDC2626) : context.borderStrong,
                               ),
                             ),
                             child: Center(
@@ -254,7 +251,7 @@ class _AddCashDialogState extends State<AddCashDialog> {
                                 style: TextStyle(
                                   fontSize: 13.0,
                                   fontWeight: FontWeight.w700,
-                                  color: !isDeposit ? Colors.white : Colors.grey.shade700,
+                                  color: !isDeposit ? Colors.white : context.textSecondary,
                                 ),
                               ),
                             ),
@@ -268,14 +265,14 @@ class _AddCashDialogState extends State<AddCashDialog> {
                   // Amount
                   Text(
                     'Amount',
-                    style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                    style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: context.textSecondary),
                   ),
                   const SizedBox(height: 6.0),
                   TextFormField(
                     controller: _amountController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     autofocus: true,
-                    style: const TextStyle(fontSize: 18.0, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 18.0, fontWeight: FontWeight.w700, color: context.textPrimary),
                     decoration: InputDecoration(
                       prefixIcon: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12.0),
@@ -284,7 +281,7 @@ class _AddCashDialogState extends State<AddCashDialog> {
                           style: TextStyle(
                             fontSize: 18.0,
                             fontWeight: FontWeight.w700,
-                            color: isDeposit ? const Color(0xFF15803D) : const Color(0xFFDC2626),
+                            color: isDeposit ? context.positiveText : context.negativeText,
                           ),
                         ),
                       ),
@@ -303,7 +300,7 @@ class _AddCashDialogState extends State<AddCashDialog> {
                   // Description / Source / Reason
                   Text(
                     'Description / Note',
-                    style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                    style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: context.textSecondary),
                   ),
                   const SizedBox(height: 6.0),
                   SuggestionFieldWrapper(
@@ -322,7 +319,7 @@ class _AddCashDialogState extends State<AddCashDialog> {
                   // Date
                   Text(
                     'Date',
-                    style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                    style: TextStyle(fontSize: 12.0, fontWeight: FontWeight.w600, color: context.textSecondary),
                   ),
                   const SizedBox(height: 6.0),
                   InkWell(
@@ -331,19 +328,19 @@ class _AddCashDialogState extends State<AddCashDialog> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 12.0),
                       decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey.shade300),
+                        border: Border.all(color: context.borderStrong),
                         borderRadius: BorderRadius.circular(4.0),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.calendar_today_outlined, size: 16.0),
+                          Icon(Icons.calendar_today_outlined, size: 16.0, color: context.textPrimary),
                           const SizedBox(width: 8.0),
                           Text(
                             DateFormat('d MMM yyyy').format(_selectedDate),
-                            style: const TextStyle(fontSize: 14.0, fontWeight: FontWeight.w500),
+                            style: TextStyle(fontSize: 14.0, fontWeight: FontWeight.w500, color: context.textPrimary),
                           ),
                           const Spacer(),
-                          Text('Change', style: TextStyle(fontSize: 12.0, color: Colors.grey.shade600)),
+                          Text('Change', style: TextStyle(fontSize: 12.0, color: context.textMuted)),
                         ],
                       ),
                     ),

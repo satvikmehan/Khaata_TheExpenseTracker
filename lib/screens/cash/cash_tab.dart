@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../models/cash_transaction_model.dart';
 import '../../models/group_model.dart';
 import '../../services/cash_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/monthly_total.dart';
 import 'add_cash_dialog.dart';
@@ -25,7 +26,7 @@ class CashTab extends StatelessWidget {
   void _showEditOrDeleteOptions(BuildContext context, CashTransactionModel tx) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(8.0)),
       ),
@@ -48,15 +49,15 @@ class CashTab extends StatelessWidget {
                             tx.description.isNotEmpty
                                 ? tx.description
                                 : (tx.isDeposit ? 'Cash Deposit' : 'Cash Withdrawal'),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 17.0,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                           ),
                           Text(
                             tx.fullDateString,
-                            style: TextStyle(fontSize: 12.0, color: Colors.grey.shade500),
+                            style: TextStyle(fontSize: 12.0, color: context.textMuted),
                           ),
                         ],
                       ),
@@ -76,7 +77,7 @@ class CashTab extends StatelessWidget {
               ),
               const Divider(),
               ListTile(
-                leading: const Icon(Icons.edit_outlined, color: Color(0xFF0F172A)),
+                leading: Icon(Icons.edit_outlined, color: context.textPrimary),
                 title: const Text('Edit Entry', style: TextStyle(fontWeight: FontWeight.w600)),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -224,14 +225,14 @@ class CashTab extends StatelessWidget {
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-                        color: const Color(0xFFF8FAFC),
+                        color: context.bgSubtle,
                         child: Text(
                           dateKey,
                           style: TextStyle(
                             fontSize: 12.0,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.5,
-                            color: Colors.grey.shade700,
+                            color: context.textSecondary,
                           ),
                         ),
                       ),
@@ -290,9 +291,9 @@ class CashTab extends StatelessWidget {
                                 vertical: 14.0,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.white,
+                                color: context.bgSurface,
                                 border: Border(
-                                  bottom: BorderSide(color: Colors.grey.shade200),
+                                  bottom: BorderSide(color: context.borderSubtle),
                                 ),
                               ),
                               child: Row(
@@ -322,17 +323,17 @@ class CashTab extends StatelessWidget {
                                           tx.description.isNotEmpty
                                               ? tx.description
                                               : (isDeposit ? 'Deposit' : 'Withdrawal'),
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 15.0,
                                             fontWeight: FontWeight.w600,
-                                            color: Color(0xFF0F172A),
+                                            color: context.textPrimary,
                                           ),
                                         ),
                                         Text(
                                           isDeposit ? 'Deposit to cash pool' : 'Withdrawn from cash pool',
                                           style: TextStyle(
                                             fontSize: 11.0,
-                                            color: Colors.grey.shade500,
+                                            color: context.textMuted,
                                           ),
                                         ),
                                       ],
@@ -364,8 +365,8 @@ class CashTab extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
           decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border(top: BorderSide(color: Colors.grey.shade200)),
+            color: context.bgSurface,
+            border: Border(top: BorderSide(color: context.borderSubtle)),
           ),
           child: SafeArea(
             top: false,

@@ -4,7 +4,7 @@ import 'package:intl/intl.dart';
 class UnsettledSmsModel {
   final String id;
   final String userId;
-  final String source; // 'sms' | 'email'
+  final String source; // 'sms' | 'email' | 'notification'
   final String sender;
   final String body;
   final double amount;
@@ -33,7 +33,14 @@ class UnsettledSmsModel {
   bool get isDebit => type == 'debit';
   bool get isCredit => type == 'credit';
   bool get isEmail => source == 'email';
-  bool get isSms => source != 'email';
+  bool get isNotification => source == 'notification';
+  bool get isSms => source != 'email' && source != 'notification';
+
+  String get sourceLabel {
+    if (isEmail) return 'MAIL';
+    if (isNotification) return 'NOTIF';
+    return 'SMS';
+  }
 
   String get formattedAmount {
     final absAmt = amount.abs();

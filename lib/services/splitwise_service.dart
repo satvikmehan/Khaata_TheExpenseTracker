@@ -635,6 +635,41 @@ class SplitwiseService {
     }
   }
 
+  /// Calculates the paid total, own share (net spend), and net settlement balance
+  /// for every member in the group: net = paid - share.
+  Map<String, ({double paid, double share, double net})> calculateMemberSummaries({
+    required List<String> members,
+    required List<SplitwiseExpenseModel> expenses,
+  }) {
+    final Map<String, double> paidMap = {for (final m in members) m: 0.0};
+    final Map<String, double> shareMap = {for (final m in members) m: 0.0};
+
+    for (final expense in expenses) {
+      final payer = expense.paidBy;
+      final amount = expense.amount;
+      final involved = expense.involvedMembers.isEmpty ? members : expense.involvedMembers;
+
+      paidMap[payer] = (paidMap[payer] ?? 0.0) + amount;
+
+      if (involved.isNotEmpty) {
+        final eachShare = amount / involved.length;
+        for (final person in involved) {
+          shareMap[person] = (shareMap[person] ?? 0.0) + eachShare;
+        }
+      }
+    }
+
+    final allKeys = <String>{...members, ...paidMap.keys, ...shareMap.keys};
+    return {
+      for (final person in allKeys)
+        person: (
+          paid: paidMap[person] ?? 0.0,
+          share: shareMap[person] ?? 0.0,
+          net: (paidMap[person] ?? 0.0) - (shareMap[person] ?? 0.0),
+        ),
+    };
+  }
+
   /// Calculates the net balance for each person in the group:
   /// Net = (Total Paid by Person) - (Total Share Owed by Person)
   /// Positive: Gets back / receives (Green)
@@ -644,34 +679,9 @@ class SplitwiseService {
     required List<String> members,
     required List<SplitwiseExpenseModel> expenses,
   }) {
-    final Map<String, double> balances = {};
-    for (final m in members) {
-      balances[m] = 0.0;
-    }
-
-    for (final expense in expenses) {
-      final payer = expense.paidBy;
-      final amount = expense.amount;
-      final involved = expense.involvedMembers.isEmpty ? members : expense.involvedMembers;
-
-      if (!balances.containsKey(payer)) {
-        balances[payer] = 0.0;
-      }
-      // Payer gets credited full amount paid
-      balances[payer] = (balances[payer] ?? 0.0) + amount;
-
-      // Each involved person gets debited their equal share
-      if (involved.isNotEmpty) {
-        final share = amount / involved.length;
-        for (final person in involved) {
-          if (!balances.containsKey(person)) {
-            balances[person] = 0.0;
-          }
-          balances[person] = (balances[person] ?? 0.0) - share;
-        }
-      }
-    }
-
-    return balances;
+    final summaries = calculateMemberSummaries(members: members, expenses: expenses);
+    return {
+      for (final entry in summaries.entries) entry.key: entry.value.net,
+    };
   }
 }

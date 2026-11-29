@@ -30,7 +30,13 @@ object BackgroundSmsQueue {
         prefs.edit().putBoolean(KEY_BG_ENABLED, enabled).apply()
     }
 
-    fun enqueue(context: Context, sender: String, body: String, timestampMs: Long) {
+    fun enqueue(
+        context: Context,
+        sender: String,
+        body: String,
+        timestampMs: Long,
+        source: String = "sms",
+    ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_QUEUE, "[]") ?: "[]"
         val arr = try {
@@ -41,6 +47,7 @@ object BackgroundSmsQueue {
 
         val obj = JSONObject().apply {
             put("smsId", "")
+            put("source", source)
             put("sender", sender)
             put("body", body)
             put("timestampMs", timestampMs)
@@ -74,6 +81,7 @@ object BackgroundSmsQueue {
                 result.add(
                     mapOf(
                         "smsId" to obj.optString("smsId", ""),
+                        "source" to obj.optString("source", "sms"),
                         "sender" to obj.optString("sender", ""),
                         "body" to obj.optString("body", ""),
                         "timestampMs" to obj.optLong("timestampMs", 0L),
@@ -87,11 +95,15 @@ object BackgroundSmsQueue {
 
     fun looksLikeBankTransaction(body: String): Boolean {
         val lower = body.lowercase()
-        if (Regex("""\b(otp|one[\s\-]?time[\s\-]?password|verification\s+code)\b""").containsMatchIn(lower)) {
+        if (Regex("""\b(otp|one[\s\-]?time[\s\-]?password|verification\s+code|login\s+code)\b""").containsMatchIn(lower)) {
             return false
         }
-        val hasTxWord = Regex("""\b(debited|credited|spent|paid|sent|withdrawn|received|deposited|transferred|deducted)\b""")
-            .containsMatchIn(lower)
+        if (Regex("""\b(failed|declined|unsuccessful|will\s+be\s+debited|is\s+due|minimum\s+due)\b""").containsMatchIn(lower)) {
+            return false
+        }
+        val hasTxWord = Regex(
+            """\b(debited|credited|spent|paid|sent|withdrawn|received|deposited|transferred|deducted|charged|purchase|using\s+your)\b""",
+        ).containsMatchIn(lower)
         val hasCurrency = Regex("""(rs\.?|inr|₹)""").containsMatchIn(lower)
         return hasTxWord && hasCurrency
     }
@@ -135,4 +147,3 @@ object BackgroundSmsQueue {
         }
     }
 }
-

@@ -81,6 +81,35 @@ class GroupService {
     return sortGroupsByOrder(userGroups, order);
   }
 
+  void _mergeGroupsIntoCache(List<GroupModel> fetched) {
+    for (final g in fetched) {
+      final idx = _mockGroups.indexWhere((existing) => existing.id == g.id);
+      if (idx != -1) {
+        _mockGroups[idx] = g;
+      } else {
+        _mockGroups.add(g);
+      }
+    }
+  }
+
+  Future<List<GroupModel>> getUserGroupsOnce(String userId) async {
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final snapshot = await FirebaseFirestore.instance
+            .collection('groups')
+            .where('members', arrayContains: userId)
+            .get();
+        final groups = snapshot.docs
+            .map((doc) => GroupModel.fromMap(doc.id, doc.data()))
+            .toList();
+        _mergeGroupsIntoCache(groups);
+        final order = getCachedUserGroupOrder(userId);
+        return sortGroupsByOrder(groups, order);
+      } catch (_) {}
+    }
+    return getCachedUserGroups(userId);
+  }
+
   Future<void> saveUserGroupOrder(String userId, List<String> groupIds) async {
     _mockUserGroupOrders[userId] = List.from(groupIds);
     _prefs ??= await SharedPreferences.getInstance();
@@ -102,6 +131,7 @@ class GroupService {
           final groups = snapshot.docs
               .map((doc) => GroupModel.fromMap(doc.id, doc.data()))
               .toList();
+          _mergeGroupsIntoCache(groups);
           final order = getCachedUserGroupOrder(userId);
           return sortGroupsByOrder(groups, order);
         });

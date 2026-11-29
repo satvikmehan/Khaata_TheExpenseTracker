@@ -3,6 +3,7 @@ import '../../models/group_model.dart';
 import '../../models/month_model.dart';
 import '../../models/transaction_model.dart';
 import '../../services/expense_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/monthly_total.dart';
 import '../../widgets/transaction_tile.dart';
@@ -164,7 +165,7 @@ class MonthDetailScreen extends StatelessWidget {
 
         return Scaffold(
           resizeToAvoidBottomInset: false,
-          backgroundColor: Colors.white,
+          backgroundColor: context.bgSurface,
           appBar: AppBar(
             title: Text(currentMonth.displayTitle),
             actions: [
@@ -247,10 +248,10 @@ class MonthDetailScreen extends StatelessWidget {
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                      color: const Color(0xFFF1F5F9),
+                      color: context.bgSubtle,
                       child: Row(
                         children: [
-                          const Icon(Icons.history_rounded, size: 18.0, color: Color(0xFF475569)),
+                          Icon(Icons.history_rounded, size: 18.0, color: context.textSecondary),
                           const SizedBox(width: 8.0),
                           Expanded(
                             child: Text(
@@ -258,7 +259,7 @@ class MonthDetailScreen extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 13.0,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.grey.shade700,
+                                color: context.textSecondary,
                               ),
                             ),
                           ),
@@ -266,7 +267,7 @@ class MonthDetailScreen extends StatelessWidget {
                             icon: const Icon(Icons.unarchive_outlined, size: 16),
                             label: const Text('Bring to Front Screen'),
                             style: TextButton.styleFrom(
-                              foregroundColor: const Color(0xFF0F172A),
+                              foregroundColor: context.textPrimary,
                               padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0),
                             ),
                             onPressed: () => _confirmRestoreMonth(context, currentMonth),
@@ -316,14 +317,14 @@ class MonthDetailScreen extends StatelessWidget {
                                   horizontal: 20.0,
                                   vertical: 10.0,
                                 ),
-                                color: const Color(0xFFF8FAFC),
+                                color: context.bgSubtle,
                                 child: Text(
                                   dateKey,
                                   style: TextStyle(
                                     fontSize: 12.0,
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: 0.5,
-                                    color: Colors.grey.shade700,
+                                    color: context.textSecondary,
                                   ),
                                 ),
                               ),

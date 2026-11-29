@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../models/group_model.dart';
+import '../../theme/app_colors.dart';
 import 'cash_tab.dart';
 
 class CashScreen extends StatelessWidget {
@@ -10,7 +11,7 @@ class CashScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       appBar: AppBar(
         title: const Text('Cash'),
       ),

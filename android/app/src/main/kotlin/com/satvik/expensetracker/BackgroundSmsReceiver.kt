@@ -31,13 +31,14 @@ class BackgroundSmsReceiver : BroadcastReceiver() {
                 listener.invoke(
                     mapOf(
                         "smsId" to "",
+                        "source" to "sms",
                         "sender" to sender,
                         "body" to body,
                         "timestampMs" to latestTimestamp,
                     ),
                 )
             } else {
-                BackgroundSmsQueue.enqueue(context, sender, body, latestTimestamp)
+                BackgroundSmsQueue.enqueue(context, sender, body, latestTimestamp, source = "sms")
                 if (BackgroundSmsQueue.looksLikeBankTransaction(body)) {
                     BackgroundSmsQueue.showTransactionDetectedNotification(context, sender)
                 }
@@ -45,4 +46,3 @@ class BackgroundSmsReceiver : BroadcastReceiver() {
         }
     }
 }
-

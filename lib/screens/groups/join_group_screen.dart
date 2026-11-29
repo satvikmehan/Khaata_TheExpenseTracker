@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/auth_service.dart';
 import '../../services/group_service.dart';
+import '../../theme/app_colors.dart';
 import '../expense/expense_home_screen.dart';
 
 class JoinGroupScreen extends StatefulWidget {
@@ -63,7 +64,7 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       appBar: AppBar(
         title: const Text('Join Group'),
       ),
@@ -78,12 +79,12 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
+                    Text(
                       'Enter Invite Code',
                       style: TextStyle(
                         fontSize: 22.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                         letterSpacing: -0.5,
                       ),
                     ),
@@ -92,7 +93,7 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
                       'Ask your partner for their 6-character group invite code.',
                       style: TextStyle(
                         fontSize: 14.0,
-                        color: Colors.grey.shade600,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 28.0),
@@ -102,14 +103,14 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
                         padding: const EdgeInsets.all(12.0),
                         margin: const EdgeInsets.only(bottom: 20.0),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
+                          color: context.errorBannerBg,
                           borderRadius: BorderRadius.circular(6.0),
-                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                          border: Border.all(color: context.errorBannerBorder),
                         ),
                         child: Text(
                           _errorMessage!,
-                          style: const TextStyle(
-                            color: Color(0xFFDC2626),
+                          style: TextStyle(
+                            color: context.negativeText,
                             fontSize: 13.0,
                           ),
                         ),
@@ -121,7 +122,7 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
                       style: TextStyle(
                         fontSize: 13.0,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade800,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 6.0),
@@ -130,11 +131,11 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
                       textCapitalization: TextCapitalization.characters,
                       autofocus: true,
                       maxLength: 6,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 20.0,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 4.0,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                       decoration: const InputDecoration(
                         hintText: 'e.g. 7K2M9P',

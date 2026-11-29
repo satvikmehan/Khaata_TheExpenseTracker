@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../models/transaction_model.dart';
+import '../../models/transaction_summary_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/expense_service.dart';
 import '../../services/suggestion_service.dart';
+import '../../services/transaction_summary_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
 
 class AddTransactionScreen extends StatefulWidget {
   final String groupId;
   final String monthId;
+  final String? groupName;
   final TransactionModel? transaction; // If provided, screen operates in Edit mode
 
   const AddTransactionScreen({
     super.key,
     required this.groupId,
     required this.monthId,
+    this.groupName,
     this.transaction,
   });
 
@@ -52,6 +57,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   late DateTime _selectedDate;
   bool _isLoading = false;
   String? _errorMessage;
+  bool _transferToSummary = false;
+  String _summaryCategoryId = TransactionCategory.miscellaneous.id;
 
   bool get _isEditing => widget.transaction != null;
 
@@ -117,11 +124,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: Color(0xFF0F172A),
-              onPrimary: Colors.white,
-              onSurface: Color(0xFF0F172A),
-            ),
+            colorScheme: context.datePickerColorScheme,
           ),
           child: child!,
         );
@@ -186,12 +189,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     });
 
     try {
+      final cleanName = _nameController.text.trim();
+      final totalRec = parsedEntries.fold(0.0, (s, e) => s + e.amount);
+      final netAmt = (parsedAmount - totalRec).abs();
+
       if (_isEditing) {
         await ExpenseService.instance.updateTransaction(
           groupId: widget.groupId,
           monthId: widget.monthId,
           oldTransaction: widget.transaction!,
-          name: _nameController.text.trim(),
+          name: cleanName,
           amount: parsedAmount,
           receivedEntries: parsedEntries,
           type: _type,
@@ -201,7 +208,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         await ExpenseService.instance.addTransaction(
           groupId: widget.groupId,
           monthId: widget.monthId,
-          name: _nameController.text.trim(),
+          name: cleanName,
           amount: parsedAmount,
           receivedEntries: parsedEntries,
           type: _type,
@@ -210,8 +217,31 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         );
       }
 
+      if (_transferToSummary && netAmt > 0) {
+        await TransactionSummaryService.instance.addTransaction(
+          userId: currentUser.id,
+          title: cleanName,
+          amount: netAmt,
+          categoryId: _summaryCategoryId,
+          date: _selectedDate,
+          type: _type == 'withdrawal' ? 'refund' : 'expense',
+          sourceGroupId: widget.groupId,
+          sourceGroupName: widget.groupName,
+          sourceTransactionId: widget.transaction?.id,
+        );
+      }
+
       if (mounted) {
-        Navigator.of(context).pop();
+        Navigator.of(context).pop(
+          !_isEditing && !_transferToSummary
+              ? {
+                  'title': cleanName,
+                  'amount': netAmt > 0 ? netAmt : parsedAmount,
+                  'type': _type == 'withdrawal' ? 'refund' : 'expense',
+                  'date': _selectedDate,
+                }
+              : null,
+        );
       }
     } catch (e) {
       setState(() {
@@ -280,7 +310,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     final isExpense = _type == 'expense';
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       appBar: AppBar(
         title: Text(_isEditing ? 'Edit Entry' : 'Add Transaction'),
         actions: [
@@ -308,14 +338,14 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                         padding: const EdgeInsets.all(12.0),
                         margin: const EdgeInsets.only(bottom: 20.0),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
+                          color: context.errorBannerBg,
                           borderRadius: BorderRadius.circular(4.0),
-                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                          border: Border.all(color: context.errorBannerBorder),
                         ),
                         child: Text(
                           _errorMessage!,
-                          style: const TextStyle(
-                            color: Color(0xFFDC2626),
+                          style: TextStyle(
+                            color: context.negativeText,
                             fontSize: 13.0,
                           ),
                         ),
@@ -334,12 +364,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                               decoration: BoxDecoration(
                                 color: isExpense
                                     ? const Color(0xFF15803D)
-                                    : const Color(0xFFF1F5F9),
+                                    : context.bgSubtle,
                                 borderRadius: BorderRadius.circular(4.0),
                                 border: Border.all(
                                   color: isExpense
                                       ? const Color(0xFF15803D)
-                                      : Colors.grey.shade300,
+                                      : context.borderStrong,
                                 ),
                               ),
                               child: Center(
@@ -348,7 +378,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                   style: TextStyle(
                                     fontSize: 14.0,
                                     fontWeight: FontWeight.w700,
-                                    color: isExpense ? Colors.white : Colors.grey.shade700,
+                                    color: isExpense ? Colors.white : context.textSecondary,
                                   ),
                                 ),
                               ),
@@ -365,12 +395,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                               decoration: BoxDecoration(
                                 color: !isExpense
                                     ? const Color(0xFFDC2626)
-                                    : const Color(0xFFF1F5F9),
+                                    : context.bgSubtle,
                                 borderRadius: BorderRadius.circular(4.0),
                                 border: Border.all(
                                   color: !isExpense
                                       ? const Color(0xFFDC2626)
-                                      : Colors.grey.shade300,
+                                      : context.borderStrong,
                                 ),
                               ),
                               child: Center(
@@ -379,7 +409,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                   style: TextStyle(
                                     fontSize: 14.0,
                                     fontWeight: FontWeight.w700,
-                                    color: !isExpense ? Colors.white : Colors.grey.shade700,
+                                    color: !isExpense ? Colors.white : context.textSecondary,
                                   ),
                                 ),
                               ),
@@ -396,7 +426,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       style: TextStyle(
                         fontSize: 13.0,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade800,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 6.0),
@@ -435,10 +465,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       controller: _amountController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       textInputAction: TextInputAction.done,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 18.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                       decoration: InputDecoration(
                         prefixIcon: Padding(
@@ -449,8 +479,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                               fontSize: 18.0,
                               fontWeight: FontWeight.w700,
                               color: isExpense
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFFDC2626),
+                                  ? context.positiveText
+                                  : context.negativeText,
                             ),
                           ),
                         ),
@@ -479,7 +509,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                             style: TextStyle(
                               fontSize: 13.0,
                               fontWeight: FontWeight.w600,
-                              color: Colors.grey.shade800,
+                              color: context.textSecondary,
                             ),
                           ),
                         ),
@@ -509,7 +539,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                               flex: 3,
                               child: Text(
                                 'Received From',
-                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                                style: TextStyle(fontSize: 11.5, color: context.textMuted),
                               ),
                             ),
                             const SizedBox(width: 8.0),
@@ -517,7 +547,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                               flex: 2,
                               child: Text(
                                 'Amount (₹)',
-                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                                style: TextStyle(fontSize: 11.5, color: context.textMuted),
                               ),
                             ),
                             const SizedBox(width: 32.0),
@@ -582,7 +612,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       style: TextStyle(
                         fontSize: 13.0,
                         fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade800,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 6.0),
@@ -595,23 +625,23 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           vertical: 14.0,
                         ),
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade300),
+                          border: Border.all(color: context.borderStrong),
                           borderRadius: BorderRadius.circular(4.0),
                         ),
                         child: Row(
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.calendar_today_outlined,
                               size: 18.0,
-                              color: Color(0xFF0F172A),
+                              color: context.textPrimary,
                             ),
                             const SizedBox(width: 12.0),
                             Text(
                               DateFormat('d MMMM yyyy').format(_selectedDate),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 15.0,
                                 fontWeight: FontWeight.w500,
-                                color: Color(0xFF0F172A),
+                                color: context.textPrimary,
                               ),
                             ),
                             const Spacer(),
@@ -620,22 +650,117 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                               style: TextStyle(
                                 fontSize: 13.0,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.grey.shade600,
+                                color: context.textSecondary,
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                    const SizedBox(height: 32.0),
+                    const SizedBox(height: 18.0),
+
+                    // Optional direct transfer to Transaction Summary with category icon
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12.0,
+                        vertical: 8.0,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.bgPage,
+                        borderRadius: BorderRadius.circular(8.0),
+                        border: Border.all(color: context.borderSubtle),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.pie_chart_outline_rounded,
+                                size: 18,
+                                color: context.textPrimary,
+                              ),
+                              const SizedBox(width: 10.0),
+                              Expanded(
+                                child: Text(
+                                  'Also transfer to Transaction Summary',
+                                  style: TextStyle(
+                                    fontSize: 13.0,
+                                    fontWeight: FontWeight.w600,
+                                    color: context.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Switch(
+                                key: const Key('add_tx_transfer_summary_switch'),
+                                value: _transferToSummary,
+                                activeThumbColor: context.accentPrimary,
+                                onChanged: (val) {
+                                  setState(() {
+                                    _transferToSummary = val;
+                                    if (val) {
+                                      _summaryCategoryId =
+                                          TransactionCategory.inferFromText(
+                                        _nameController.text,
+                                        groupName: widget.groupName,
+                                      ).id;
+                                    }
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                          if (_transferToSummary) ...[
+                            const SizedBox(height: 8.0),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: TransactionCategory.all.map((cat) {
+                                  final selected = _summaryCategoryId == cat.id;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 6.0),
+                                    child: ChoiceChip(
+                                      key: Key('add_tx_cat_${cat.id}'),
+                                      avatar: Icon(
+                                        cat.icon,
+                                        size: 15,
+                                        color: selected
+                                            ? context.accentOnPrimary
+                                            : cat.color,
+                                      ),
+                                      label: Text(cat.label),
+                                      selected: selected,
+                                      selectedColor: context.accentPrimary,
+                                      backgroundColor: context.bgSurface,
+                                      labelStyle: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: selected
+                                            ? context.accentOnPrimary
+                                            : context.textPrimary,
+                                      ),
+                                      onSelected: (_) => setState(
+                                        () => _summaryCategoryId = cat.id,
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                            const SizedBox(height: 4.0),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 22.0),
 
                     // Submit Button
                     SizedBox(
                       height: 48.0,
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0F172A),
-                          foregroundColor: Colors.white,
+                          backgroundColor: context.accentPrimary,
+                          foregroundColor: context.accentOnPrimary,
                         ),
                         onPressed: _isLoading ? null : _handleSaveTransaction,
                         child: _isLoading

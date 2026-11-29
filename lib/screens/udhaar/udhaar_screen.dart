@@ -4,6 +4,7 @@ import '../../models/udhaar_model.dart';
 import '../../services/auth_service.dart';
 import '../../services/suggestion_service.dart';
 import '../../services/udhaar_service.dart';
+import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
 import 'archived_udhaar_screen.dart';
 import 'udhaar_detail_screen.dart';
@@ -28,9 +29,9 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
   }
 
   Color _getAmountColor(double amount) {
-    if (amount > 0) return const Color(0xFF16A34A); // Green for positive
-    if (amount < 0) return const Color(0xFFDC2626); // Red for negative
-    return const Color(0xFF0F172A); // Black for zero
+    if (amount > 0) return context.positiveStrong; // Green for positive
+    if (amount < 0) return context.negativeText; // Red for negative
+    return context.textPrimary; // Primary text for zero
   }
 
   Future<void> _showAddPersonDialog() async {
@@ -110,7 +111,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: context.bgSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16.0)),
       ),
@@ -154,7 +155,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                       'Person: ${person.name}',
                       style: TextStyle(
                         fontSize: 13.0,
-                        color: Colors.grey.shade600,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 16.0),
@@ -209,19 +210,19 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 14.0),
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade300),
+                          border: Border.all(color: context.borderStrong),
                           borderRadius: BorderRadius.circular(8.0),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.calendar_today_outlined, size: 18.0, color: Color(0xFF0F172A)),
+                            Icon(Icons.calendar_today_outlined, size: 18.0, color: context.textPrimary),
                             const SizedBox(width: 10.0),
                             Text(
                               DateFormat('dd MMM yyyy').format(selectedDate),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14.0,
                                 fontWeight: FontWeight.w500,
-                                color: Color(0xFF0F172A),
+                                color: context.textPrimary,
                               ),
                             ),
                             const Spacer(),
@@ -230,7 +231,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                               style: TextStyle(
                                 fontSize: 12.0,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.blue.shade700,
+                                color: context.textSecondary,
                               ),
                             ),
                           ],
@@ -319,9 +320,9 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.bgSurface,
         borderRadius: BorderRadius.circular(8.0),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: context.borderSubtle),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
@@ -343,10 +344,10 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                   children: [
                     Text(
                       person.name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2.0),
@@ -355,7 +356,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                       style: TextStyle(
                         fontSize: 11.0,
                         fontWeight: FontWeight.w500,
-                        color: Colors.grey.shade500,
+                        color: context.textMuted,
                       ),
                     ),
                   ],
@@ -369,17 +370,17 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
               children: [
                 // Minus button (-)
                 Material(
-                  color: const Color(0xFFFEE2E2),
+                  color: context.negativeBg,
                   borderRadius: BorderRadius.circular(6.0),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(6.0),
                     onTap: () => _showTransactionDialog(person: person, type: '-'),
-                    child: const Padding(
-                      padding: EdgeInsets.all(6.0),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6.0),
                       child: Icon(
                         Icons.remove,
                         size: 18.0,
-                        color: Color(0xFFDC2626),
+                        color: context.negativeText,
                       ),
                     ),
                   ),
@@ -402,17 +403,17 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
 
                 // Plus button (+)
                 Material(
-                  color: const Color(0xFFDCFCE7),
+                  color: context.positiveBg,
                   borderRadius: BorderRadius.circular(6.0),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(6.0),
                     onTap: () => _showTransactionDialog(person: person, type: '+'),
-                    child: const Padding(
-                      padding: EdgeInsets.all(6.0),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6.0),
                       child: Icon(
                         Icons.add,
                         size: 18.0,
-                        color: Color(0xFF16A34A),
+                        color: context.positiveStrong,
                       ),
                     ),
                   ),
@@ -435,7 +436,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: context.bgPage,
       appBar: AppBar(
         title: const Text('Udhaar'),
         actions: [
@@ -491,23 +492,23 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                       Container(
                         width: 68,
                         height: 68,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFE2E8F0),
+                        decoration: BoxDecoration(
+                          color: context.bgSubtle,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.archive_outlined,
                           size: 32,
-                          color: Color(0xFF334155),
+                          color: context.textSecondary,
                         ),
                       ),
                       const SizedBox(height: 16.0),
-                      const Text(
+                      Text(
                         'All Udhaar balances are ₹0',
                         style: TextStyle(
                           fontSize: 17.0,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F172A),
+                          color: context.textPrimary,
                         ),
                       ),
                       const SizedBox(height: 8.0),
@@ -516,7 +517,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 13.0,
-                          color: Colors.grey.shade600,
+                          color: context.textSecondary,
                         ),
                       ),
                       const SizedBox(height: 20.0),
@@ -546,22 +547,22 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                       width: 68,
                       height: 68,
                       decoration: BoxDecoration(
-                        color: Colors.blue.shade50,
+                        color: context.bgSubtle,
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
                         Icons.menu_book_outlined,
                         size: 34,
-                        color: Colors.blue.shade700,
+                        color: context.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 16.0),
-                    const Text(
+                    Text(
                       'No Udhaar contacts yet',
                       style: TextStyle(
                         fontSize: 17.0,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        color: context.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 8.0),
@@ -570,7 +571,7 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 13.0,
-                        color: Colors.grey.shade600,
+                        color: context.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 20.0),
@@ -590,14 +591,99 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
 
           final displayPersons = UdhaarService.instance.sortPersonsByOrder(activePersons);
 
-          return ListView.separated(
-            padding: const EdgeInsets.all(16.0),
-            itemCount: displayPersons.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10.0),
-            itemBuilder: (context, index) {
-              final person = displayPersons[index];
-              return _buildPersonCard(context, person);
-            },
+          double totalToReceive = 0.0;
+          double totalToGive = 0.0;
+          for (final p in streamPersons) {
+            if (p.total > 0.001) {
+              totalToReceive += p.total;
+            } else if (p.total < -0.001) {
+              totalToGive += p.total.abs();
+            }
+          }
+          final netAmount = totalToReceive - totalToGive;
+          final isNetReceive = netAmount > 0.001;
+          final isNetGive = netAmount < -0.001;
+          final netColor = isNetReceive
+              ? const Color(0xFF16A34A)
+              : (isNetGive ? const Color(0xFFDC2626) : context.textPrimary);
+          final netLabel = isNetReceive
+              ? 'NET TO RECEIVE'
+              : (isNetGive ? 'NET TO GIVE' : 'NET BALANCE');
+          final netAmountStr = '₹${netAmount.abs().truncateToDouble() == netAmount.abs() ? netAmount.abs().toInt() : netAmount.abs().toStringAsFixed(2)}';
+          final receiveStr = '₹${totalToReceive.truncateToDouble() == totalToReceive ? totalToReceive.toInt() : totalToReceive.toStringAsFixed(2)}';
+          final giveStr = '₹${totalToGive.truncateToDouble() == totalToGive ? totalToGive.toInt() : totalToGive.toStringAsFixed(2)}';
+
+          return Column(
+            children: [
+              Container(
+                key: const Key('udhaar_net_summary_card'),
+                width: double.infinity,
+                color: context.bgSurface,
+                padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          netLabel,
+                          style: TextStyle(
+                            fontSize: 11.0,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.9,
+                            color: netColor,
+                          ),
+                        ),
+                        const SizedBox(height: 2.0),
+                        Text(
+                          netAmountStr,
+                          style: TextStyle(
+                            fontSize: 26.0,
+                            fontWeight: FontWeight.w800,
+                            color: netColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          'To Receive: $receiveStr',
+                          style: TextStyle(
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w600,
+                            color: context.positiveStrong,
+                          ),
+                        ),
+                        const SizedBox(height: 3.0),
+                        Text(
+                          'To Give: $giveStr',
+                          style: TextStyle(
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w600,
+                            color: context.negativeText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.all(16.0),
+                  itemCount: displayPersons.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10.0),
+                  itemBuilder: (context, index) {
+                    final person = displayPersons[index];
+                    return _buildPersonCard(context, person);
+                  },
+                ),
+              ),
+            ],
           );
         },
       ),
