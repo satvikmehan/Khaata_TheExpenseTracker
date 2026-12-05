@@ -9,6 +9,62 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/udhaar_model.dart';
 import 'suggestion_service.dart';
 
+class UdhaarPassbookEntry {
+  final UdhaarPersonModel person;
+  final UdhaarTransactionModel tx;
+  final double runningBalance;
+
+  const UdhaarPassbookEntry({
+    required this.person,
+    required this.tx,
+    required this.runningBalance,
+  });
+}
+
+class UdhaarContactPassbook {
+  final UdhaarPersonModel person;
+  final bool showPreviousPending;
+  final double openingBalance;
+  final List<UdhaarPassbookEntry> entries;
+  final double pageClosingBalance;
+  final double closingBalance;
+  final int totalEntries;
+
+  const UdhaarContactPassbook({
+    required this.person,
+    required this.showPreviousPending,
+    required this.openingBalance,
+    required this.entries,
+    required this.pageClosingBalance,
+    required this.closingBalance,
+    required this.totalEntries,
+  });
+}
+
+class UdhaarPassbookStatement {
+  final String filterLabel;
+  final bool isLastNMode;
+  final int currentPage;
+  final int totalPages;
+  final int totalEntriesCount;
+  final int pageStartIndex;
+  final int pageEndIndex;
+  final double overallClosingBalance;
+  final List<UdhaarContactPassbook> contacts;
+
+  const UdhaarPassbookStatement({
+    required this.filterLabel,
+    required this.isLastNMode,
+    required this.currentPage,
+    required this.totalPages,
+    required this.totalEntriesCount,
+    required this.pageStartIndex,
+    required this.pageEndIndex,
+    required this.overallClosingBalance,
+    required this.contacts,
+  });
+}
+
 class UdhaarService {
   static final UdhaarService instance = UdhaarService._internal();
   UdhaarService._internal();
@@ -753,6 +809,8 @@ class UdhaarService {
     return cached;
   }
 
+  static const int statementPageSize = 25;
+
   static String _fmtNum(double amount) {
     final absAmt = amount.abs();
     return absAmt.truncateToDouble() == absAmt
@@ -766,40 +824,53 @@ class UdhaarService {
     return '₹0';
   }
 
-  static ({double given, double received}) _sumTypes(Iterable<UdhaarTransactionModel> txs) {
-    double given = 0.0;
-    double received = 0.0;
-    for (final tx in txs) {
-      if (tx.type == '+') {
-        given += tx.amount;
-      } else {
-        received += tx.amount;
-      }
-    }
-    return (given: given, received: received);
+  static String _fmtWithSign(double amount) {
+    if (amount > 0.001) return '+₹${_fmtNum(amount)}';
+    if (amount < -0.001) return '-₹${_fmtNum(amount)}';
+    return '₹0';
   }
 
-  static void _appendTxLines(
-    StringBuffer buffer,
-    List<UdhaarTransactionModel> txs,
-    DateFormat dateFmt, {
-    String indent = '',
-  }) {
+  static double _signedTotal(Iterable<UdhaarTransactionModel> txs) {
+    double sum = 0.0;
     for (final tx in txs) {
-      final sign = tx.type == '-' ? '-' : '+';
-      final notePart = tx.note.trim().isNotEmpty ? ' (${tx.note.trim()})' : '';
-      buffer.writeln('$indent• ${dateFmt.format(tx.date)} | $sign ₹${_fmtNum(tx.amount)}$notePart');
+      sum += tx.type == '-' ? -tx.amount : tx.amount;
     }
+    return sum;
   }
 
-  static String buildReadableStatement({
+  static int _chronologicalCompare(
+    UdhaarTransactionModel a,
+    UdhaarTransactionModel b,
+  ) {
+    final d = DateTime(a.date.year, a.date.month, a.date.day)
+        .compareTo(DateTime(b.date.year, b.date.month, b.date.day));
+    if (d != 0) return d;
+    final exactDate = a.date.compareTo(b.date);
+    if (exactDate != 0) return exactDate;
+    return a.createdAt.compareTo(b.createdAt);
+  }
+
+  static UdhaarPassbookStatement buildPassbookStatement({
     required Map<UdhaarPersonModel, List<UdhaarTransactionModel>> personTransactions,
-    required DateTime fromDate,
-    required DateTime tillDate,
+    DateTime? fromDate,
+    DateTime? tillDate,
     bool isSinglePerson = false,
+    int? lastNEntries,
+    int page = 0,
+    int pageSize = statementPageSize,
   }) {
-    var start = DateTime(fromDate.year, fromDate.month, fromDate.day);
-    var end = DateTime(tillDate.year, tillDate.month, tillDate.day);
+    final isLastNMode = lastNEntries != null && lastNEntries > 0;
+    final now = DateTime.now();
+    var start = DateTime(
+      (fromDate ?? now).year,
+      (fromDate ?? now).month,
+      (fromDate ?? now).day,
+    );
+    var end = DateTime(
+      (tillDate ?? now).year,
+      (tillDate ?? now).month,
+      (tillDate ?? now).day,
+    );
     if (start.isAfter(end)) {
       final tmp = start;
       start = end;
@@ -807,89 +878,283 @@ class UdhaarService {
     }
 
     final dateFmt = DateFormat('dd MMM yyyy');
-    final periodStr = '${dateFmt.format(start)} to ${dateFmt.format(end)}';
-    final buffer = StringBuffer();
+    final filterLabel = isLastNMode
+        ? 'Last $lastNEntries ${lastNEntries == 1 ? 'entry' : 'entries'}'
+        : '${dateFmt.format(start)} to ${dateFmt.format(end)}';
 
-    bool inRange(DateTime dt) {
-      final d = DateTime(dt.year, dt.month, dt.day);
-      return !d.isBefore(start) && !d.isAfter(end);
+    final Map<String, List<UdhaarTransactionModel>> priorByPersonId = {};
+    final Map<String, List<UdhaarTransactionModel>> selectedByPersonId = {};
+
+    if (isLastNMode) {
+      final globalItems = <({UdhaarPersonModel person, UdhaarTransactionModel tx})>[];
+      for (final entry in personTransactions.entries) {
+        priorByPersonId[entry.key.id] = [];
+        selectedByPersonId[entry.key.id] = [];
+        for (final tx in entry.value) {
+          globalItems.add((person: entry.key, tx: tx));
+        }
+      }
+      globalItems.sort((a, b) => _chronologicalCompare(a.tx, b.tx));
+      final splitIdx = max(0, globalItems.length - lastNEntries);
+      for (int i = 0; i < globalItems.length; i++) {
+        final item = globalItems[i];
+        if (i < splitIdx) {
+          priorByPersonId[item.person.id]!.add(item.tx);
+        } else {
+          selectedByPersonId[item.person.id]!.add(item.tx);
+        }
+      }
+    } else {
+      for (final entry in personTransactions.entries) {
+        final sorted = List<UdhaarTransactionModel>.from(entry.value)
+          ..sort(_chronologicalCompare);
+        final prior = <UdhaarTransactionModel>[];
+        final selected = <UdhaarTransactionModel>[];
+        for (final tx in sorted) {
+          final d = DateTime(tx.date.year, tx.date.month, tx.date.day);
+          if (d.isBefore(start)) {
+            prior.add(tx);
+          } else if (!d.isAfter(end)) {
+            selected.add(tx);
+          }
+        }
+        priorByPersonId[entry.key.id] = prior;
+        selectedByPersonId[entry.key.id] = selected;
+      }
     }
 
-    if (isSinglePerson && personTransactions.length == 1) {
-      final entry = personTransactions.entries.first;
+    final fullContacts = <({
+      UdhaarPersonModel person,
+      bool hasPrior,
+      double opening,
+      double closing,
+      List<UdhaarPassbookEntry> entries,
+    })>[];
+
+    for (final entry in personTransactions.entries) {
       final person = entry.key;
-      final filtered = entry.value.where((t) => inRange(t.date)).toList()
-        ..sort((a, b) => a.date.compareTo(b.date));
+      final prior = priorByPersonId[person.id] ?? [];
+      final selected = selectedByPersonId[person.id] ?? [];
 
-      final periodSums = _sumTypes(filtered);
-      final overallSums = _sumTypes(entry.value);
-      final currentBal = entry.value.isNotEmpty
-          ? (overallSums.given - overallSums.received)
-          : person.total;
+      if (!isSinglePerson && selected.isEmpty) {
+        continue;
+      }
 
-      buffer.writeln('Udhaar Statement — ${person.name}');
-      buffer.writeln('Period: $periodStr');
+      final opening = _signedTotal(prior);
+      double running = opening;
+      final passbookEntries = <UdhaarPassbookEntry>[];
+      for (final tx in selected) {
+        running += tx.type == '-' ? -tx.amount : tx.amount;
+        passbookEntries.add(
+          UdhaarPassbookEntry(
+            person: person,
+            tx: tx,
+            runningBalance: running,
+          ),
+        );
+      }
+
+      final closing = selected.isNotEmpty
+          ? running
+          : (prior.isNotEmpty
+              ? opening
+              : (entry.value.isEmpty ? person.total : 0.0));
+
+      fullContacts.add((
+        person: person,
+        hasPrior: prior.isNotEmpty,
+        opening: opening,
+        closing: closing,
+        entries: passbookEntries,
+      ));
+    }
+
+    final flatEntries = <UdhaarPassbookEntry>[];
+    for (final c in fullContacts) {
+      flatEntries.addAll(c.entries);
+    }
+
+    final safePageSize = pageSize > 0 ? pageSize : statementPageSize;
+    final totalEntriesCount = flatEntries.length;
+    final totalPages = totalEntriesCount == 0
+        ? 1
+        : ((totalEntriesCount + safePageSize - 1) ~/ safePageSize);
+    final safePage = page.clamp(0, totalPages - 1);
+    final startIdx = safePage * safePageSize;
+    final endIdx = min(startIdx + safePageSize, totalEntriesCount);
+    final pageSlice = totalEntriesCount == 0
+        ? <UdhaarPassbookEntry>[]
+        : flatEntries.sublist(startIdx, endIdx);
+
+    final pageContacts = <UdhaarContactPassbook>[];
+    double overallClosing = 0.0;
+    for (final c in fullContacts) {
+      overallClosing += c.closing;
+      final forContactOnPage =
+          pageSlice.where((e) => e.person.id == c.person.id).toList();
+      if (forContactOnPage.isEmpty && !isSinglePerson) {
+        continue;
+      }
+
+      double pageOpening = c.opening;
+      bool showPrev = c.hasPrior;
+      if (forContactOnPage.isNotEmpty) {
+        final firstIdxInFull = c.entries.indexOf(forContactOnPage.first);
+        if (firstIdxInFull > 0) {
+          pageOpening = c.entries[firstIdxInFull - 1].runningBalance;
+          showPrev = true;
+        }
+      } else if (safePage > 0) {
+        showPrev = true;
+        pageOpening = c.closing;
+      }
+
+      final pageClosing = forContactOnPage.isNotEmpty
+          ? forContactOnPage.last.runningBalance
+          : pageOpening;
+
+      pageContacts.add(
+        UdhaarContactPassbook(
+          person: c.person,
+          showPreviousPending: showPrev,
+          openingBalance: pageOpening,
+          entries: forContactOnPage,
+          pageClosingBalance: pageClosing,
+          closingBalance: c.closing,
+          totalEntries: c.entries.length,
+        ),
+      );
+    }
+
+    return UdhaarPassbookStatement(
+      filterLabel: filterLabel,
+      isLastNMode: isLastNMode,
+      currentPage: safePage,
+      totalPages: totalPages,
+      totalEntriesCount: totalEntriesCount,
+      pageStartIndex: totalEntriesCount == 0 ? 0 : startIdx + 1,
+      pageEndIndex: endIdx,
+      overallClosingBalance: overallClosing,
+      contacts: pageContacts,
+    );
+  }
+
+  static String buildReadableStatement({
+    required Map<UdhaarPersonModel, List<UdhaarTransactionModel>> personTransactions,
+    DateTime? fromDate,
+    DateTime? tillDate,
+    bool isSinglePerson = false,
+    int? lastNEntries,
+    int page = 0,
+    int pageSize = statementPageSize,
+  }) {
+    final st = buildPassbookStatement(
+      personTransactions: personTransactions,
+      fromDate: fromDate,
+      tillDate: tillDate,
+      isSinglePerson: isSinglePerson,
+      lastNEntries: lastNEntries,
+      page: page,
+      pageSize: pageSize,
+    );
+
+    final dateFmt = DateFormat('dd MMM yyyy');
+    final buffer = StringBuffer();
+    final pageNote = st.totalPages > 1
+        ? ' (Page ${st.currentPage + 1} of ${st.totalPages})'
+        : '';
+
+    if (isSinglePerson && st.contacts.length == 1) {
+      final contact = st.contacts.first;
+      buffer.writeln('Udhaar Statement — ${contact.person.name}');
+      buffer.writeln(
+        '${st.isLastNMode ? 'Entries' : 'Period'}: ${st.filterLabel}$pageNote',
+      );
       buffer.writeln('────────────────────');
 
-      if (filtered.isEmpty) {
-        buffer.writeln('No transactions in this period.');
+      if (contact.showPreviousPending) {
+        final prevLabel =
+            st.currentPage > 0 ? 'Brought Forward' : 'Previous Pending Balance';
+        buffer.writeln('• $prevLabel: ${_fmtWithSign(contact.openingBalance)}');
+      }
+
+      if (contact.entries.isEmpty) {
+        buffer.writeln('No transactions in this selection.');
       } else {
-        _appendTxLines(buffer, filtered, dateFmt);
+        for (final e in contact.entries) {
+          final sign = e.tx.type == '-' ? '-' : '+';
+          final notePart =
+              e.tx.note.trim().isNotEmpty ? ' (${e.tx.note.trim()})' : '';
+          buffer.writeln(
+            '• ${dateFmt.format(e.tx.date)} | $sign ₹${_fmtNum(e.tx.amount)}$notePart | Bal: ${_fmtSigned(e.runningBalance)}',
+          );
+        }
       }
 
       buffer.writeln('────────────────────');
-      buffer.writeln('Given (+): ₹${_fmtNum(periodSums.given)}');
-      buffer.writeln('Received (-): ₹${_fmtNum(periodSums.received)}');
-      buffer.writeln('Period Net: ${_fmtSigned(periodSums.given - periodSums.received)}');
-      final balHint = currentBal > 0.001
+      if (st.currentPage < st.totalPages - 1) {
+        buffer.writeln(
+          'Carried Forward (Page ${st.currentPage + 1}): ${_fmtSigned(contact.pageClosingBalance)}',
+        );
+      }
+      final balHint = contact.closingBalance > 0.001
           ? 'You will get'
-          : (currentBal < -0.001 ? 'You owe' : 'Settled');
-      buffer.writeln('Current Total Balance: ${_fmtSigned(currentBal)} ($balHint)');
+          : (contact.closingBalance < -0.001 ? 'You owe' : 'Settled');
+      buffer.writeln(
+        'Net Balance: ${_fmtSigned(contact.closingBalance)} ($balHint)',
+      );
       buffer.write('Shared via Khaata');
       return buffer.toString();
     }
 
     buffer.writeln('Udhaar Statement (All Contacts)');
-    buffer.writeln('Period: $periodStr');
+    buffer.writeln(
+      '${st.isLastNMode ? 'Entries' : 'Period'}: ${st.filterLabel}$pageNote',
+    );
     buffer.writeln('────────────────────');
 
-    int contactCount = 0;
-    int totalTxCount = 0;
-    double grandGiven = 0.0;
-    double grandReceived = 0.0;
-
-    for (final entry in personTransactions.entries) {
-      final person = entry.key;
-      final filtered = entry.value.where((t) => inRange(t.date)).toList()
-        ..sort((a, b) => a.date.compareTo(b.date));
-      if (filtered.isEmpty) continue;
-
-      contactCount++;
-      totalTxCount += filtered.length;
-
-      final periodSums = _sumTypes(filtered);
-      grandGiven += periodSums.given;
-      grandReceived += periodSums.received;
-
-      final overallSums = _sumTypes(entry.value);
-      final currentBal = entry.value.isNotEmpty
-          ? (overallSums.given - overallSums.received)
-          : person.total;
-
+    if (st.contacts.isEmpty) {
       buffer.writeln('');
-      buffer.writeln('$contactCount. ${person.name} (Current Balance: ${_fmtSigned(currentBal)})');
-      _appendTxLines(buffer, filtered, dateFmt, indent: '  ');
-      buffer.writeln('  Given: ₹${_fmtNum(periodSums.given)} | Received: ₹${_fmtNum(periodSums.received)}');
-    }
-
-    if (contactCount == 0) {
-      buffer.writeln('No transactions found in this period.');
+      buffer.writeln('No transactions found in this selection.');
+    } else {
+      int contactCount = 0;
+      for (final c in st.contacts) {
+        contactCount++;
+        final hint = c.closingBalance > 0.001
+            ? 'You will get'
+            : (c.closingBalance < -0.001 ? 'You owe' : 'Settled');
+        buffer.writeln('');
+        buffer.writeln(
+          '$contactCount. ${c.person.name} (${_fmtSigned(c.closingBalance)} • $hint)',
+        );
+        if (c.showPreviousPending) {
+          final prevLabel =
+              st.currentPage > 0 ? 'Brought Forward' : 'Previous Pending Balance';
+          buffer.writeln('  • $prevLabel: ${_fmtWithSign(c.openingBalance)}');
+        }
+        for (final e in c.entries) {
+          final sign = e.tx.type == '-' ? '-' : '+';
+          final notePart =
+              e.tx.note.trim().isNotEmpty ? ' (${e.tx.note.trim()})' : '';
+          buffer.writeln(
+            '  • ${dateFmt.format(e.tx.date)} | $sign ₹${_fmtNum(e.tx.amount)}$notePart | Bal: ${_fmtSigned(e.runningBalance)}',
+          );
+        }
+      }
     }
 
     buffer.writeln('');
     buffer.writeln('────────────────────');
-    buffer.writeln('Contacts: $contactCount | Entries: $totalTxCount');
-    buffer.writeln('Total Given (+): ₹${_fmtNum(grandGiven)} | Received (-): ₹${_fmtNum(grandReceived)}');
+    final shownCount = st.totalEntriesCount == 0
+        ? 0
+        : (st.pageEndIndex - st.pageStartIndex + 1);
+    final overallHint = st.overallClosingBalance > 0.001
+        ? 'You will get'
+        : (st.overallClosingBalance < -0.001 ? 'You owe' : 'Settled');
+    buffer.writeln('Contacts: ${st.contacts.length} | Entries: $shownCount/${st.totalEntriesCount}');
+    buffer.writeln(
+      'Net Balance: ${_fmtSigned(st.overallClosingBalance)} ($overallHint)',
+    );
     buffer.write('Shared via Khaata');
     return buffer.toString();
   }

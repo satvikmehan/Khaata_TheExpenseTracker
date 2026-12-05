@@ -27,7 +27,9 @@ class _ReceivedDraft {
 
 class _TransactionOptionsSheet extends StatefulWidget {
   final TransactionModel transaction;
+  final bool isTransferredToSummary;
   final VoidCallback? onEdit;
+  final VoidCallback? onMoveToGroup;
   final VoidCallback? onDelete;
   final VoidCallback? onTransferToSummary;
   final ValueChanged<double>? onUpdateReceived;
@@ -35,7 +37,9 @@ class _TransactionOptionsSheet extends StatefulWidget {
 
   const _TransactionOptionsSheet({
     required this.transaction,
+    this.isTransferredToSummary = false,
     this.onEdit,
+    this.onMoveToGroup,
     this.onDelete,
     this.onTransferToSummary,
     this.onUpdateReceived,
@@ -123,7 +127,7 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
         initialAmount: parsedAmt,
         initialNote: widget.transaction.name,
         suggestedPersonName: suggestedName.isNotEmpty ? suggestedName : null,
-        suggestedTheyOwe: false,
+        suggestedTheyOwe: true,
         allowGroupTransfer: false,
       ),
     );
@@ -481,12 +485,23 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                 ListTile(
                   key: const Key('tx_transfer_to_summary_btn'),
                   leading: Icon(
-                    Icons.pie_chart_outline_rounded,
-                    color: context.textPrimary,
+                    widget.isTransferredToSummary
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.pie_chart_outline_rounded,
+                    color: widget.isTransferredToSummary
+                        ? const Color(0xFF15803D)
+                        : context.textPrimary,
                   ),
-                  title: const Text(
-                    'Transfer to Transaction Summary',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                  title: Text(
+                    widget.isTransferredToSummary
+                        ? 'Already Transferred to Summary'
+                        : 'Transfer to Transaction Summary',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: widget.isTransferredToSummary
+                          ? const Color(0xFF15803D)
+                          : null,
+                    ),
                   ),
                   onTap: () {
                     Navigator.pop(context);
@@ -503,6 +518,22 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
                   onTap: () {
                     Navigator.pop(context);
                     widget.onEdit?.call();
+                  },
+                ),
+              if (widget.onMoveToGroup != null)
+                ListTile(
+                  key: const Key('tx_move_group_btn'),
+                  leading: Icon(
+                    Icons.drive_file_move_outlined,
+                    color: context.textPrimary,
+                  ),
+                  title: const Text(
+                    'Move to Another Group',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onMoveToGroup?.call();
                   },
                 ),
               if (widget.onDelete != null)
@@ -555,8 +586,11 @@ class _TransactionOptionsSheetState extends State<_TransactionOptionsSheet> {
 
 class TransactionTile extends StatelessWidget {
   final TransactionModel transaction;
+  final bool highlightUnmoved;
+  final bool isTransferredToSummary;
   final VoidCallback? onTap;
   final VoidCallback? onEdit;
+  final VoidCallback? onMoveToGroup;
   final VoidCallback? onDelete;
   final VoidCallback? onTransferToSummary;
   final ValueChanged<double>? onUpdateReceived;
@@ -565,8 +599,11 @@ class TransactionTile extends StatelessWidget {
   const TransactionTile({
     super.key,
     required this.transaction,
+    this.highlightUnmoved = false,
+    this.isTransferredToSummary = false,
     this.onTap,
     this.onEdit,
+    this.onMoveToGroup,
     this.onDelete,
     this.onTransferToSummary,
     this.onUpdateReceived,
@@ -583,6 +620,7 @@ class TransactionTile extends StatelessWidget {
         onUpdateReceivedEntries != null || onUpdateReceived != null;
     if (!canEditReceived &&
         onEdit == null &&
+        onMoveToGroup == null &&
         onDelete == null &&
         onTransferToSummary == null) {
       return;
@@ -597,7 +635,9 @@ class TransactionTile extends StatelessWidget {
       ),
       builder: (_) => _TransactionOptionsSheet(
         transaction: transaction,
+        isTransferredToSummary: isTransferredToSummary,
         onEdit: onEdit,
+        onMoveToGroup: onMoveToGroup,
         onDelete: onDelete,
         onTransferToSummary: onTransferToSummary,
         onUpdateReceived: onUpdateReceived,
@@ -681,22 +721,30 @@ class TransactionTile extends StatelessWidget {
         ),
       ),
       secondaryBackground: Container(
-        color: const Color(0xFF0F172A),
+        color: isTransferredToSummary
+            ? const Color(0xFF15803D)
+            : const Color(0xFF0F172A),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20.0),
-        child: const Row(
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Transfer',
-              style: TextStyle(
+              isTransferredToSummary ? 'Already Transferred' : 'Transfer',
+              style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
                 fontSize: 13.0,
               ),
             ),
-            SizedBox(width: 6.0),
-            Icon(Icons.pie_chart_outline_rounded, color: Colors.white, size: 22),
+            const SizedBox(width: 6.0),
+            Icon(
+              isTransferredToSummary
+                  ? Icons.check_circle_outline_rounded
+                  : Icons.pie_chart_outline_rounded,
+              color: Colors.white,
+              size: 22,
+            ),
           ],
         ),
       ),
@@ -717,8 +765,20 @@ class TransactionTile extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 14.0),
           decoration: BoxDecoration(
-            color: context.bgSurface,
+            color: highlightUnmoved
+                ? (context.isDarkMode
+                    ? const Color(0xFF282012)
+                    : const Color(0xFFFFF7ED))
+                : context.bgSurface,
             border: Border(
+              left: highlightUnmoved
+                  ? BorderSide(
+                      color: context.isDarkMode
+                          ? const Color(0xFFFBBF24)
+                          : const Color(0xFFD97706),
+                      width: 3.5,
+                    )
+                  : BorderSide.none,
               bottom: BorderSide(
                 color: context.borderSubtle,
                 width: 1.0,
@@ -737,8 +797,13 @@ class TransactionTile extends StatelessWidget {
                       transaction.name,
                       style: TextStyle(
                         fontSize: 15.0,
-                        fontWeight: FontWeight.w500,
-                        color: context.textPrimary,
+                        fontWeight:
+                            highlightUnmoved ? FontWeight.w600 : FontWeight.w500,
+                        color: highlightUnmoved
+                            ? (context.isDarkMode
+                                ? const Color(0xFFFCD34D)
+                                : const Color(0xFFB45309))
+                            : context.textPrimary,
                       ),
                     ),
                     if (hasReceived) ...[

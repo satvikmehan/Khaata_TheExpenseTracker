@@ -18,9 +18,9 @@ import '../../widgets/suggestion_field_wrapper.dart';
 enum _SettleDestination { group, udhaar, splitwise }
 
 class SettleSmsSheet extends StatefulWidget {
-  final UnsettledSmsModel entry;
+  final UnsettledSmsModel? entry;
 
-  const SettleSmsSheet({super.key, required this.entry});
+  const SettleSmsSheet({super.key, this.entry});
 
   @override
   State<SettleSmsSheet> createState() => _SettleSmsSheetState();
@@ -28,9 +28,11 @@ class SettleSmsSheet extends StatefulWidget {
 
 class _SettleSmsSheetState extends State<SettleSmsSheet> {
   _SettleDestination _destination = _SettleDestination.group;
+  late bool _isDebit;
 
   late final TextEditingController _titleController;
   late final TextEditingController _amountController;
+  late final TextEditingController _receivedFromController = TextEditingController();
   late DateTime _selectedDate;
 
   // Group state
@@ -57,16 +59,19 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
   void initState() {
     super.initState();
     final e = widget.entry;
-    _titleController = TextEditingController(text: e.displayTitle);
-    final amtStr = e.amount.truncateToDouble() == e.amount
-        ? e.amount.toInt().toString()
-        : e.amount.toStringAsFixed(2);
+    _isDebit = e?.isDebit ?? true;
+    // Keep note/description/name unfilled; only amount & date come from the alert.
+    _titleController = TextEditingController();
+    final amtStr = e == null
+        ? ''
+        : (e.amount.truncateToDouble() == e.amount
+            ? e.amount.toInt().toString()
+            : e.amount.toStringAsFixed(2));
     _amountController = TextEditingController(text: amtStr);
-    _selectedDate = e.date;
+    _selectedDate = e?.date ?? DateTime.now();
 
     // Smart defaults based on Debit vs Credit
-    _groupTxType = e.isDebit ? 'expense' : 'withdrawal';
-    _udhaarType = e.isDebit ? '+' : '-';
+    _applyDebitCreditDefaults();
 
     final userId = AuthService.instance.currentUser?.id ?? '';
     final cachedGroups = GroupService.instance
@@ -99,10 +104,14 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
     if (cachedSplitwise.isEmpty && userId.isNotEmpty) {
       SplitwiseService.instance.getGroupsOnce(userId, status: 'active');
     }
-        SplitwiseService.instance.getCachedGroups(userId, status: 'active');
     if (cachedSplitwise.isNotEmpty) {
       _initSplitwiseSelection(cachedSplitwise.first);
     }
+  }
+
+  void _applyDebitCreditDefaults() {
+    _groupTxType = _isDebit ? 'expense' : 'withdrawal';
+    _udhaarType = _isDebit ? '+' : '-';
   }
 
   void _initSplitwiseSelection(SplitwiseGroupModel group) {
@@ -120,6 +129,7 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
   void dispose() {
     _titleController.dispose();
     _amountController.dispose();
+    _receivedFromController.dispose();
     super.dispose();
   }
 
@@ -221,9 +231,7 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
       return;
     }
 
-    final title = _titleController.text.trim().isNotEmpty
-        ? _titleController.text.trim()
-        : widget.entry.displayTitle;
+    final title = _titleController.text.trim();
 
     setState(() => _isSaving = true);
 
@@ -252,11 +260,12 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
               setState(() => _isSaving = false);
               return;
             }
+            final receivedFrom = _receivedFromController.text.trim();
             final updatedEntries = [
               ...targetTx.receivedEntries,
               ReceivedEntry(
                 id: 'rec_${DateTime.now().microsecondsSinceEpoch}',
-                fromName: title,
+                fromName: receivedFrom,
                 amount: amount,
                 date: _selectedDate,
               ),
@@ -279,7 +288,9 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
               date: _selectedDate,
               createdBy: user.id,
             );
-            summaryMsg = 'Added "$title" to ${group.name}';
+            summaryMsg = title.isNotEmpty
+                ? 'Added "$title" to ${group.name}'
+                : 'Added ${TransactionModel.formatCurrencyValue(amount)} to ${group.name}';
           }
           break;
 
@@ -317,9 +328,16 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
           final paidBy = (_splitwisePaidBy?.trim().isNotEmpty == true)
               ? _splitwisePaidBy!.trim()
               : (user.name.isNotEmpty ? user.name : 'You');
-          final involved = _splitwiseInvolved.isNotEmpty
-              ? _splitwiseInvolved.toList()
-              : (swGroup.members.isNotEmpty ? swGroup.members : [paidBy]);
+          final validMembers =
+              swGroup.members.isNotEmpty ? swGroup.members : [paidBy];
+          final involved = validMembers
+              .where((m) => _splitwiseInvolved.contains(m))
+              .toList();
+          if (involved.isEmpty) {
+            _showError('Select at least one person involved');
+            setState(() => _isSaving = false);
+            return;
+          }
           await SplitwiseService.instance.addExpense(
             userId: user.id,
             groupId: swId,
@@ -333,10 +351,12 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
           break;
       }
 
-      await SmsService.instance.markSettled(
-        userId: user.id,
-        entryId: widget.entry.id,
-      );
+      if (widget.entry != null) {
+        await SmsService.instance.markSettled(
+          userId: user.id,
+          entryId: widget.entry!.id,
+        );
+      }
 
       if (mounted) {
         Navigator.pop(context, summaryMsg);
@@ -408,25 +428,51 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                           // Header
                           Row(
                             children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
-                                decoration: BoxDecoration(
-                                  color: widget.entry.isDebit
-                                      ? context.negativeBg
-                                      : context.positiveBg,
-                                  borderRadius: BorderRadius.circular(4.0),
-                                ),
-                                child: Text(
-                                  widget.entry.isDebit ? 'DEBIT' : 'CREDIT',
-                                  style: TextStyle(
-                                    fontSize: 11.0,
-                                    fontWeight: FontWeight.w700,
-                                    color: widget.entry.isDebit
-                                        ? context.negativeText
-                                        : context.positiveText,
+                              if (widget.entry != null)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 3.0),
+                                  decoration: BoxDecoration(
+                                    color: _isDebit
+                                        ? context.negativeBg
+                                        : context.positiveBg,
+                                    borderRadius: BorderRadius.circular(4.0),
                                   ),
+                                  child: Text(
+                                    _isDebit ? 'DEBIT' : 'CREDIT',
+                                    style: TextStyle(
+                                      fontSize: 11.0,
+                                      fontWeight: FontWeight.w700,
+                                      color: _isDebit
+                                          ? context.negativeText
+                                          : context.positiveText,
+                                    ),
+                                  ),
+                                )
+                              else ...[
+                                _buildTypeBadgeChip(
+                                  key: const Key('manual_debit_chip'),
+                                  label: 'DEBIT',
+                                  selected: _isDebit,
+                                  bg: context.negativeBg,
+                                  fg: context.negativeText,
+                                  onTap: () => setState(() {
+                                    _isDebit = true;
+                                    _applyDebitCreditDefaults();
+                                  }),
                                 ),
-                              ),
+                                const SizedBox(width: 6.0),
+                                _buildTypeBadgeChip(
+                                  key: const Key('manual_credit_chip'),
+                                  label: 'CREDIT',
+                                  selected: !_isDebit,
+                                  bg: context.positiveBg,
+                                  fg: context.positiveText,
+                                  onTap: () => setState(() {
+                                    _isDebit = false;
+                                    _applyDebitCreditDefaults();
+                                  }),
+                                ),
+                              ],
                               const SizedBox(width: 8.0),
                               Expanded(
                                 child: Text(
@@ -467,10 +513,12 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                               controller: _titleController,
                               suggestionsProvider: SuggestionService.instance.getDescriptionSuggestions,
                               child: TextField(
+                                key: const Key('settle_sms_title_input'),
                                 controller: _titleController,
                                 textCapitalization: TextCapitalization.sentences,
                                 decoration: const InputDecoration(
                                   labelText: 'Description / Note',
+                                  hintText: 'Leave empty or enter a note',
                                 ),
                               ),
                             ),
@@ -481,7 +529,9 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                             children: [
                               Expanded(
                                 child: TextField(
+                                  key: const Key('settle_sms_amount_input'),
                                   controller: _amountController,
+                                  autofocus: widget.entry == null,
                                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                   decoration: const InputDecoration(
                                     labelText: 'Amount (₹)',
@@ -542,7 +592,11 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                                       height: 20,
                                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                     )
-                                  : const Text('Add & Mark Settled'),
+                                  : Text(
+                                      widget.entry != null
+                                          ? 'Add & Mark Settled'
+                                          : 'Add to App',
+                                    ),
                             ),
                           ),
                         ],
@@ -555,6 +609,39 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildTypeBadgeChip({
+    required Key key,
+    required String label,
+    required bool selected,
+    required Color bg,
+    required Color fg,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4.0),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
+        decoration: BoxDecoration(
+          color: selected ? bg : context.bgSubtle,
+          borderRadius: BorderRadius.circular(4.0),
+          border: Border.all(
+            color: selected ? fg.withValues(alpha: 0.45) : context.borderSubtle,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.0,
+            fontWeight: FontWeight.w700,
+            color: selected ? fg : context.textMuted,
+          ),
+        ),
+      ),
     );
   }
 
@@ -666,7 +753,7 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
             'No entries in this group\'s active list yet.',
             style: TextStyle(fontSize: 13.0, color: Colors.grey.shade600),
           )
-        else
+        else ...[
           DropdownButtonFormField<String>(
             initialValue: _groupTransactions.any((t) => t.id == _selectedTargetTxId)
                 ? _selectedTargetTxId
@@ -685,6 +772,21 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
                 .toList(),
             onChanged: (val) => setState(() => _selectedTargetTxId = val),
           ),
+          const SizedBox(height: 12.0),
+          SuggestionFieldWrapper(
+            controller: _receivedFromController,
+            suggestionsProvider: SuggestionService.instance.getNameSuggestions,
+            child: TextField(
+              key: const Key('settle_sms_received_from_input'),
+              controller: _receivedFromController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Received From (Name)',
+                hintText: 'e.g. Rahul, Rubal',
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -800,6 +902,84 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
               .map((m) => DropdownMenuItem(value: m, child: Text(m)))
               .toList(),
           onChanged: (val) => setState(() => _splitwisePaidBy = val),
+        ),
+        const SizedBox(height: 12.0),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Who Involved',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: context.textSecondary,
+              ),
+            ),
+            TextButton(
+              key: const Key('splitwise_involved_toggle_all'),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 28),
+                padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () {
+                setState(() {
+                  final allSelected =
+                      members.every((m) => _splitwiseInvolved.contains(m));
+                  if (allSelected) {
+                    _splitwiseInvolved.clear();
+                  } else {
+                    _splitwiseInvolved
+                      ..clear()
+                      ..addAll(members);
+                  }
+                });
+              },
+              child: Text(
+                members.every((m) => _splitwiseInvolved.contains(m))
+                    ? 'Unselect All'
+                    : 'Select All',
+                style: const TextStyle(fontSize: 12.0),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4.0),
+        Wrap(
+          spacing: 8.0,
+          runSpacing: 6.0,
+          children: members.map((member) {
+            final isSelected = _splitwiseInvolved.contains(member);
+            return FilterChip(
+              key: Key('splitwise_involved_chip_$member'),
+              label: Text(member),
+              selected: isSelected,
+              selectedColor: context.accentPrimary,
+              backgroundColor: context.bgSubtle,
+              checkmarkColor: context.accentOnPrimary,
+              labelStyle: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: isSelected
+                    ? context.accentOnPrimary
+                    : context.textPrimary,
+              ),
+              side: BorderSide(
+                color: isSelected
+                    ? context.accentPrimary
+                    : context.borderStrong,
+              ),
+              onSelected: (selected) {
+                setState(() {
+                  if (selected) {
+                    _splitwiseInvolved.add(member);
+                  } else {
+                    _splitwiseInvolved.remove(member);
+                  }
+                });
+              },
+            );
+          }).toList(),
         ),
       ],
     );

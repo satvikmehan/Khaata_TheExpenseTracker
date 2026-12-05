@@ -50,6 +50,7 @@ class _TransferFromGroupsSheetState extends State<_TransferFromGroupsSheet> {
   List<_GroupEntryItem> _allEntries = [];
   Set<String> _transferredIds = {};
   bool _transferredAny = false;
+  bool _isOpeningSheet = false;
 
   @override
   void initState() {
@@ -64,12 +65,19 @@ class _TransferFromGroupsSheetState extends State<_TransferFromGroupsSheet> {
       groups = await GroupService.instance.getUserGroupsOnce(widget.userId);
     }
 
+    // Deduplicate groups by ID in case cache/stream race produced duplicates
+    final seenGroupIds = <String>{};
+    groups = groups.where((g) => seenGroupIds.add(g.id)).toList();
+
+    final seenTxIds = <String>{};
     final List<_GroupEntryItem> items = [];
     for (final g in groups) {
       await ExpenseService.instance.getOrCreateActiveMonth(g.id);
       final txs = await ExpenseService.instance.getAllGroupTransactionsOnce(g.id);
       for (final tx in txs) {
-        items.add(_GroupEntryItem(group: g, tx: tx));
+        if (seenTxIds.add(tx.id)) {
+          items.add(_GroupEntryItem(group: g, tx: tx));
+        }
       }
     }
 
@@ -90,31 +98,46 @@ class _TransferFromGroupsSheetState extends State<_TransferFromGroupsSheet> {
   }
 
   Future<void> _transferSingle(_GroupEntryItem item) async {
-    final netAmt = item.tx.netAmount > 0 ? item.tx.netAmount : item.tx.amount;
-    final inferredCat = TransactionCategory.inferFromText(
-      item.tx.name,
-      groupName: item.group.name,
-    );
+    if (_isOpeningSheet) return;
+    _isOpeningSheet = true;
+    try {
+      final existingSummary = TransactionSummaryService.instance
+          .getCachedTransactions(widget.userId)
+          .cast<SummaryTransactionModel?>()
+          .firstWhere(
+            (e) => e!.sourceTransactionId == item.tx.id,
+            orElse: () => null,
+          );
 
-    final saved = await showSummaryTransactionEntrySheet(
-      context: context,
-      userId: widget.userId,
-      initialTitle: item.tx.name,
-      initialAmount: netAmt.abs(),
-      initialCategoryId: inferredCat.id,
-      initialType: item.tx.isWithdrawal ? 'refund' : 'expense',
-      initialDate: item.tx.date,
-      sourceGroupId: item.group.id,
-      sourceGroupName: item.group.name,
-      sourceTransactionId: item.tx.id,
-    );
+      final netAmt = item.tx.netAmount > 0 ? item.tx.netAmount : item.tx.amount;
+      final inferredCat = TransactionCategory.inferFromText(
+        item.tx.name,
+        groupName: item.group.name,
+      );
 
-    if (saved == true && mounted) {
-      setState(() {
-        _transferredAny = true;
-        _transferredIds = TransactionSummaryService.instance
-            .getTransferredSourceTransactionIds(widget.userId);
-      });
+      final saved = await showSummaryTransactionEntrySheet(
+        context: context,
+        userId: widget.userId,
+        existing: existingSummary,
+        initialTitle: item.tx.name,
+        initialAmount: netAmt.abs(),
+        initialCategoryId: inferredCat.id,
+        initialType: item.tx.isWithdrawal ? 'refund' : 'expense',
+        initialDate: item.tx.date,
+        sourceGroupId: item.group.id,
+        sourceGroupName: item.group.name,
+        sourceTransactionId: item.tx.id,
+      );
+
+      if (saved == true && mounted) {
+        setState(() {
+          _transferredAny = true;
+          _transferredIds = TransactionSummaryService.instance
+              .getTransferredSourceTransactionIds(widget.userId);
+        });
+      }
+    } finally {
+      _isOpeningSheet = false;
     }
   }
 

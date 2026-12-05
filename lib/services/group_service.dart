@@ -18,6 +18,8 @@ class GroupService {
   // In-memory fallback for local demo/testing
   final List<GroupModel> _mockGroups = [];
   final Map<String, List<String>> _mockUserGroupOrders = {};
+  final Map<String, bool> _summaryTrackOverrides = {};
+  final Map<String, bool> _cashOverrides = {};
   final Set<String> _loadedCacheUsers = {};
   final StreamController<List<GroupModel>> _mockStreamController =
       StreamController<List<GroupModel>>.broadcast();
@@ -38,6 +40,8 @@ class GroupService {
         'memberNames': g.memberNames,
         'maxMembers': g.maxMembers,
         'archivedBy': g.archivedBy,
+        'summaryTrackedBy': g.summaryTrackedBy,
+        'cashEnabled': g.cashEnabled,
         'createdAt': g.createdAt.millisecondsSinceEpoch,
       };
 
@@ -58,12 +62,13 @@ class GroupService {
           })
           .where((g) => g.id.isNotEmpty)
           .toList();
-      _mergeGroupsIntoCache(list);
+      _mergeGroupsIntoCache(list, overwriteExisting: false);
     } catch (_) {}
   }
 
   Future<void> _saveGroupsCache(String userId, List<GroupModel> groups) async {
     if (userId.isEmpty) return;
+    _loadedCacheUsers.add(userId);
     try {
       _prefs ??= await SharedPreferences.getInstance();
       final encoded = jsonEncode(groups.map(_groupToJsonMap).toList());
@@ -127,11 +132,16 @@ class GroupService {
     return sortGroupsByOrder(userGroups, order);
   }
 
-  void _mergeGroupsIntoCache(List<GroupModel> fetched) {
+  void _mergeGroupsIntoCache(
+    List<GroupModel> fetched, {
+    bool overwriteExisting = true,
+  }) {
     for (final g in fetched) {
       final idx = _mockGroups.indexWhere((existing) => existing.id == g.id);
       if (idx != -1) {
-        _mockGroups[idx] = g;
+        if (overwriteExisting) {
+          _mockGroups[idx] = g;
+        }
       } else {
         _mockGroups.add(g);
       }
@@ -210,10 +220,13 @@ class GroupService {
     required String userId,
     String? userName,
     int maxMembers = 2,
+    bool trackInSummary = false,
+    bool cashEnabled = false,
   }) async {
     final inviteCode = _generateInviteCode();
     final now = DateTime.now();
     final clampedMax = maxMembers.clamp(1, 10);
+    final trackedBy = trackInSummary ? [userId] : const <String>[];
     final creatorName = (userName != null && userName.trim().isNotEmpty)
         ? userName.trim()
         : (AuthService.instance.currentUser?.name ?? 'User');
@@ -228,6 +241,8 @@ class GroupService {
           members: [userId],
           memberNames: {userId: creatorName},
           maxMembers: clampedMax,
+          summaryTrackedBy: trackedBy,
+          cashEnabled: cashEnabled,
           createdAt: now,
         );
 
@@ -262,6 +277,8 @@ class GroupService {
       members: [userId],
       memberNames: {userId: creatorName},
       maxMembers: clampedMax,
+      summaryTrackedBy: trackedBy,
+      cashEnabled: cashEnabled,
       createdAt: now,
     );
     _mockGroups.insert(0, mockGroup);
@@ -273,6 +290,8 @@ class GroupService {
   void clearMockData() {
     _mockGroups.clear();
     _mockUserGroupOrders.clear();
+    _summaryTrackOverrides.clear();
+    _cashOverrides.clear();
     _loadedCacheUsers.clear();
     _prefs = null;
     _mockStreamController.add(const []);
@@ -438,6 +457,117 @@ class GroupService {
         await FirebaseFirestore.instance.collection('groups').doc(groupId).update({
           'archivedBy': FieldValue.arrayRemove([userId]),
         }).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+  }
+
+  String _summaryTrackKey(String userId, String groupId) =>
+      'group_summary_track_${userId}_$groupId';
+
+  bool isGroupSummaryTracked(GroupModel group, String userId) {
+    if (userId.isEmpty) return false;
+    final key = '${userId}_${group.id}';
+    if (_summaryTrackOverrides.containsKey(key)) {
+      return _summaryTrackOverrides[key]!;
+    }
+    final fromPrefs = _prefs?.getBool(_summaryTrackKey(userId, group.id));
+    if (fromPrefs != null) {
+      _summaryTrackOverrides[key] = fromPrefs;
+      return fromPrefs;
+    }
+    final mockIdx = _mockGroups.indexWhere((g) => g.id == group.id);
+    if (mockIdx != -1) {
+      return _mockGroups[mockIdx].isSummaryTrackedFor(userId);
+    }
+    return group.isSummaryTrackedFor(userId);
+  }
+
+  /// Toggles whether entries in [groupId] should be highlighted until moved to Summary.
+  Future<void> setGroupSummaryTracking({
+    required String groupId,
+    required String userId,
+    required bool enabled,
+  }) async {
+    if (userId.isEmpty || groupId.isEmpty) return;
+    _summaryTrackOverrides['${userId}_$groupId'] = enabled;
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      await _prefs?.setBool(_summaryTrackKey(userId, groupId), enabled);
+    } catch (_) {}
+
+    final mockIdx = _mockGroups.indexWhere((g) => g.id == groupId);
+    if (mockIdx != -1) {
+      final current = _mockGroups[mockIdx];
+      final updatedList = enabled
+          ? (current.summaryTrackedBy.contains(userId)
+              ? current.summaryTrackedBy
+              : [...current.summaryTrackedBy, userId])
+          : current.summaryTrackedBy.where((id) => id != userId).toList();
+      _mockGroups[mockIdx] = current.copyWith(summaryTrackedBy: updatedList);
+      await _saveGroupsCache(userId, getCachedUserGroups(userId));
+      _mockStreamController.add(List.from(_mockGroups));
+    }
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance.collection('groups').doc(groupId).update({
+          'summaryTrackedBy': enabled
+              ? FieldValue.arrayUnion([userId])
+              : FieldValue.arrayRemove([userId]),
+        }).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+  }
+
+  String _cashEnabledKey(String groupId) => 'group_cash_enabled_$groupId';
+
+  bool isGroupCashEnabled(GroupModel group) {
+    if (_cashOverrides.containsKey(group.id)) {
+      return _cashOverrides[group.id]!;
+    }
+    final fromPrefs = _prefs?.getBool(_cashEnabledKey(group.id));
+    if (fromPrefs != null) {
+      _cashOverrides[group.id] = fromPrefs;
+      return fromPrefs;
+    }
+    final mockIdx = _mockGroups.indexWhere((g) => g.id == group.id);
+    if (mockIdx != -1) {
+      return _mockGroups[mockIdx].cashEnabled;
+    }
+    return group.cashEnabled;
+  }
+
+  /// Toggles whether the Cash ledger option is enabled for [groupId].
+  Future<void> setGroupCashEnabled({
+    required String groupId,
+    required bool enabled,
+    String userId = '',
+  }) async {
+    if (groupId.isEmpty) return;
+    _cashOverrides[groupId] = enabled;
+
+    final mockIdx = _mockGroups.indexWhere((g) => g.id == groupId);
+    if (mockIdx != -1) {
+      _mockGroups[mockIdx] = _mockGroups[mockIdx].copyWith(cashEnabled: enabled);
+      _mockStreamController.add(List.from(_mockGroups));
+    }
+
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      await _prefs?.setBool(_cashEnabledKey(groupId), enabled);
+      if (mockIdx != -1 && userId.isNotEmpty) {
+        await _saveGroupsCache(userId, getCachedUserGroups(userId));
+      }
+    } catch (_) {}
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('groups')
+            .doc(groupId)
+            .update({'cashEnabled': enabled}).timeout(
+              const Duration(seconds: 3),
+            );
       } catch (_) {}
     }
   }

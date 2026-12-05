@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/transaction_summary_model.dart';
+import 'expense_service.dart';
 import 'suggestion_service.dart';
 
 enum SummaryPeriod { week, month, year, lifetime }
@@ -82,6 +83,7 @@ class TransactionSummaryService {
   TransactionSummaryService._internal();
 
   static const String _storageKeyPrefix = 'tx_summary_v1_';
+  static int _localIdCounter = 0;
 
   SharedPreferences? _prefs;
   final Map<String, List<SummaryTransactionModel>> _byUser = {};
@@ -114,7 +116,7 @@ class TransactionSummaryService {
             .where((e) => e.id.startsWith('sum_') && !remoteIds.contains(e.id))
             .toList();
         final merged = [...remoteList, ...localOnly];
-        _sortTransactions(merged);
+        _deduplicateAndSort(merged);
         _byUser[userId] = merged;
         await _saveLocal(userId);
         _streamController.add(Map.from(_byUser));
@@ -147,11 +149,32 @@ class TransactionSummaryService {
                 m,
               ))
           .toList();
-      _sortTransactions(list);
+      final originalCount = list.length;
+      _deduplicateAndSort(list);
       _byUser[userId] = list;
+      if (list.length != originalCount) {
+        _saveLocal(userId);
+      }
     } catch (_) {
       _byUser[userId] = [];
     }
+  }
+
+  void _deduplicateAndSort(List<SummaryTransactionModel> list) {
+    final seenIds = <String>{};
+    list.retainWhere((t) => t.id.isNotEmpty && seenIds.add(t.id));
+    _sortTransactions(list);
+  }
+
+  void _upsertEntry(String userId, SummaryTransactionModel entry) {
+    final list = _byUser.putIfAbsent(userId, () => []);
+    final idx = list.indexWhere((t) => t.id == entry.id);
+    if (idx != -1) {
+      list[idx] = entry;
+    } else {
+      list.insert(0, entry);
+    }
+    _deduplicateAndSort(list);
   }
 
   void _sortTransactions(List<SummaryTransactionModel> list) {
@@ -172,7 +195,7 @@ class TransactionSummaryService {
   List<SummaryTransactionModel> getCachedTransactions(String userId) {
     _ensureUserLoaded(userId);
     final list = List<SummaryTransactionModel>.from(_byUser[userId] ?? []);
-    _sortTransactions(list);
+    _deduplicateAndSort(list);
     return list;
   }
 
@@ -212,7 +235,7 @@ class TransactionSummaryService {
           final list = List<SummaryTransactionModel>.from(
             map[userId] ?? _byUser[userId] ?? [],
           );
-          _sortTransactions(list);
+          _deduplicateAndSort(list);
           controller.add(list);
         }
       });
@@ -238,7 +261,7 @@ class TransactionSummaryService {
                   .where((e) => e.id.startsWith('sum_') && !remoteIds.contains(e.id))
                   .toList();
               final merged = [...remoteList, ...localOnly];
-              _sortTransactions(merged);
+              _deduplicateAndSort(merged);
               _byUser[userId] = merged;
               _saveLocal(userId);
               if (!controller.isClosed) {
@@ -283,7 +306,31 @@ class TransactionSummaryService {
     final now = DateTime.now();
     final cleanTitle = title.trim();
     final cleanAmount = amount.abs();
-    final id = 'sum_${now.microsecondsSinceEpoch}';
+
+    if (sourceTransactionId != null && sourceTransactionId.isNotEmpty) {
+      final list = _byUser[userId] ?? [];
+      final existingIdx =
+          list.indexWhere((t) => t.sourceTransactionId == sourceTransactionId);
+      if (existingIdx != -1) {
+        final existing = list[existingIdx];
+        await updateTransaction(
+          userId: userId,
+          existing: existing,
+          title: cleanTitle,
+          amount: cleanAmount,
+          categoryId: categoryId,
+          date: date,
+          type: type,
+          note: note,
+        );
+        return _byUser[userId]!.firstWhere(
+          (t) => t.id == existing.id,
+          orElse: () => existing,
+        );
+      }
+    }
+
+    final id = 'sum_${now.microsecondsSinceEpoch}_${++_localIdCounter}';
     final entry = SummaryTransactionModel(
       id: id,
       userId: userId,
@@ -311,18 +358,14 @@ class TransactionSummaryService {
         final docRef = col.doc();
         final remoteEntry = entry.copyWith(id: docRef.id);
         await docRef.set(remoteEntry.toMap());
-        final list = _byUser.putIfAbsent(userId, () => []);
-        list.insert(0, remoteEntry);
-        _sortTransactions(list);
+        _upsertEntry(userId, remoteEntry);
         await _saveLocal(userId);
         _streamController.add(Map.from(_byUser));
         return remoteEntry;
       } catch (_) {}
     }
 
-    final list = _byUser.putIfAbsent(userId, () => []);
-    list.insert(0, entry);
-    _sortTransactions(list);
+    _upsertEntry(userId, entry);
     await _saveLocal(userId);
     _streamController.add(Map.from(_byUser));
     return entry;
@@ -380,25 +423,119 @@ class TransactionSummaryService {
   Future<void> deleteTransaction({
     required String userId,
     required String transactionId,
+    bool syncGroup = true,
   }) async {
     await _ensurePrefs();
     _ensureUserLoaded(userId);
 
+    final list = _byUser.putIfAbsent(userId, () => []);
+    final existingIdx = list.indexWhere((t) => t.id == transactionId);
+    SummaryTransactionModel? removedEntry =
+        existingIdx != -1 ? list[existingIdx] : null;
+
     if (Firebase.apps.isNotEmpty) {
       try {
-        await FirebaseFirestore.instance
+        final docRef = FirebaseFirestore.instance
             .collection('users')
             .doc(userId)
             .collection('transaction_summary')
-            .doc(transactionId)
-            .delete();
+            .doc(transactionId);
+        if (removedEntry == null && syncGroup) {
+          final snap = await docRef.get();
+          if (snap.exists && snap.data() != null) {
+            removedEntry =
+                SummaryTransactionModel.fromMap(snap.id, snap.data()!);
+          }
+        }
+        await docRef.delete();
       } catch (_) {}
     }
 
-    final list = _byUser.putIfAbsent(userId, () => []);
     list.removeWhere((t) => t.id == transactionId);
     await _saveLocal(userId);
     _streamController.add(Map.from(_byUser));
+
+    if (syncGroup &&
+        removedEntry != null &&
+        removedEntry.sourceGroupId != null &&
+        removedEntry.sourceGroupId!.isNotEmpty &&
+        removedEntry.sourceTransactionId != null &&
+        removedEntry.sourceTransactionId!.isNotEmpty) {
+      await ExpenseService.instance.deleteTransactionById(
+        groupId: removedEntry.sourceGroupId!,
+        transactionId: removedEntry.sourceTransactionId!,
+        syncSummary: false,
+      );
+    }
+  }
+
+  /// Removes any summary entry linked to [sourceTransactionId] without
+  /// re-triggering group deletion.
+  Future<void> deleteBySourceTransactionId({
+    required String userId,
+    required String sourceTransactionId,
+  }) async {
+    if (userId.isEmpty || sourceTransactionId.isEmpty) return;
+    await _ensurePrefs();
+    _ensureUserLoaded(userId);
+
+    final matchingIds = (_byUser[userId] ?? [])
+        .where((t) => t.sourceTransactionId == sourceTransactionId)
+        .map((t) => t.id)
+        .toList();
+    for (final sumId in matchingIds) {
+      await deleteTransaction(
+        userId: userId,
+        transactionId: sumId,
+        syncGroup: false,
+      );
+    }
+  }
+
+  /// Updates the group metadata on any Summary entry linked to [sourceTransactionId]
+  /// after the underlying transaction has been moved to another group.
+  Future<void> updateMovedGroupReference({
+    required String userId,
+    required String sourceTransactionId,
+    required String targetGroupId,
+    required String targetGroupName,
+  }) async {
+    if (userId.isEmpty || sourceTransactionId.isEmpty) return;
+    await _ensurePrefs();
+    _ensureUserLoaded(userId);
+
+    final list = _byUser.putIfAbsent(userId, () => []);
+    final cleanTargetName = targetGroupName.trim();
+    var changed = false;
+
+    for (var i = 0; i < list.length; i++) {
+      final entry = list[i];
+      if (entry.sourceTransactionId == sourceTransactionId) {
+        final updated = entry.copyWith(
+          sourceGroupId: targetGroupId,
+          sourceGroupName: cleanTargetName,
+          updatedAt: DateTime.now(),
+        );
+        list[i] = updated;
+        changed = true;
+
+        if (Firebase.apps.isNotEmpty) {
+          try {
+            await FirebaseFirestore.instance
+                .collection('users')
+                .doc(userId)
+                .collection('transaction_summary')
+                .doc(entry.id)
+                .set(updated.toMap(), SetOptions(merge: true));
+          } catch (_) {}
+        }
+      }
+    }
+
+    if (changed) {
+      await _saveLocal(userId);
+      _streamController.add(Map.from(_byUser));
+    }
   }
 
   /// Start of ISO calendar week (Monday 00:00:00) for [referenceDate].

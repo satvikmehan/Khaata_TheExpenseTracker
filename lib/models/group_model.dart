@@ -8,6 +8,8 @@ class GroupModel {
   final Map<String, String> memberNames;
   final int maxMembers;
   final List<String> archivedBy;
+  final List<String> summaryTrackedBy;
+  final bool cashEnabled;
   final DateTime createdAt;
 
   const GroupModel({
@@ -18,12 +20,16 @@ class GroupModel {
     this.memberNames = const {},
     this.maxMembers = 2,
     this.archivedBy = const [],
+    this.summaryTrackedBy = const [],
+    this.cashEnabled = false,
     required this.createdAt,
   });
 
   bool get isFull => members.length >= maxMembers;
 
   bool isArchivedFor(String userId) => archivedBy.contains(userId);
+
+  bool isSummaryTrackedFor(String userId) => summaryTrackedBy.contains(userId);
 
   Map<String, dynamic> toMap() {
     return {
@@ -33,6 +39,8 @@ class GroupModel {
       'memberNames': memberNames,
       'maxMembers': maxMembers,
       'archivedBy': archivedBy,
+      'summaryTrackedBy': summaryTrackedBy,
+      'cashEnabled': cashEnabled,
       'createdAt': Timestamp.fromDate(createdAt),
     };
   }
@@ -71,6 +79,14 @@ class GroupModel {
       }
     }
 
+    final rawTracked = map['summaryTrackedBy'];
+    final List<String> summaryTrackedList = [];
+    if (rawTracked is List) {
+      for (final item in rawTracked) {
+        if (item != null) summaryTrackedList.add(item.toString());
+      }
+    }
+
     final maxMem = (map['maxMembers'] as num?)?.toInt() ?? 2;
 
     return GroupModel(
@@ -81,6 +97,8 @@ class GroupModel {
       memberNames: memberNamesMap,
       maxMembers: maxMem.clamp(1, 10),
       archivedBy: archivedByList,
+      summaryTrackedBy: summaryTrackedList,
+      cashEnabled: map['cashEnabled'] as bool? ?? false,
       createdAt: parseDate(map['createdAt']),
     );
   }
@@ -93,6 +111,8 @@ class GroupModel {
     Map<String, String>? memberNames,
     int? maxMembers,
     List<String>? archivedBy,
+    List<String>? summaryTrackedBy,
+    bool? cashEnabled,
     DateTime? createdAt,
   }) {
     return GroupModel(
@@ -103,6 +123,8 @@ class GroupModel {
       memberNames: memberNames ?? this.memberNames,
       maxMembers: maxMembers ?? this.maxMembers,
       archivedBy: archivedBy ?? this.archivedBy,
+      summaryTrackedBy: summaryTrackedBy ?? this.summaryTrackedBy,
+      cashEnabled: cashEnabled ?? this.cashEnabled,
       createdAt: createdAt ?? this.createdAt,
     );
   }

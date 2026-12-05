@@ -16,6 +16,7 @@ import '../expense/expense_home_screen.dart';
 import 'archived_groups_screen.dart';
 import 'create_group_screen.dart';
 import 'join_group_screen.dart';
+import '../sms/settle_sms_sheet.dart';
 import '../sms/unsettled_sms_screen.dart';
 import '../udhaar/udhaar_screen.dart';
 import '../splitwise/splitwise_home_screen.dart';
@@ -309,6 +310,98 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
     }
   }
 
+  void _showGroupOptions(BuildContext hostContext) {
+    showModalBottomSheet<void>(
+      context: hostContext,
+      backgroundColor: hostContext.bgSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14.0)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20.0, 18.0, 20.0, 20.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Group',
+                style: TextStyle(
+                  fontSize: 17.5,
+                  fontWeight: FontWeight.w700,
+                  color: ctx.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 14.0),
+              OutlinedButton.icon(
+                key: const Key('group_option_join_btn'),
+                icon: const Icon(Icons.group_add_outlined, size: 19),
+                label: const Text('Join Group'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ctx.textPrimary,
+                  side: BorderSide(color: ctx.borderStrong),
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.of(hostContext).push(
+                    MaterialPageRoute(
+                      builder: (_) => const JoinGroupScreen(),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 10.0),
+              ElevatedButton.icon(
+                key: const Key('group_option_create_btn'),
+                icon: const Icon(Icons.add, size: 19),
+                label: const Text('Create Group'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: ctx.accentPrimary,
+                  foregroundColor: ctx.accentOnPrimary,
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.of(hostContext).push(
+                    MaterialPageRoute(
+                      builder: (_) => const CreateGroupScreen(),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openManualAddSheet(BuildContext hostContext) async {
+    final messenger = ScaffoldMessenger.of(hostContext);
+    final result = await showModalBottomSheet<String>(
+      context: hostContext,
+      isScrollControlled: true,
+      backgroundColor: hostContext.bgSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14.0)),
+      ),
+      builder: (_) => const SettleSmsSheet(),
+    );
+
+    if (result != null && result.isNotEmpty && mounted) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(result),
+            duration: const Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<UserModel?>(
@@ -324,6 +417,15 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
 
         return Scaffold(
           backgroundColor: context.bgPage,
+          floatingActionButton: FloatingActionButton(
+            key: const Key('groups_manual_add_fab'),
+            tooltip: 'Add Entry',
+            backgroundColor: context.accentPrimary,
+            foregroundColor: context.accentOnPrimary,
+            elevation: 3.0,
+            onPressed: () => _openManualAddSheet(this.context),
+            child: const Icon(Icons.add_rounded, size: 28),
+          ),
           drawer: Drawer(
             backgroundColor: context.bgSurface,
             child: SafeArea(
@@ -531,6 +633,21 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                                 builder: (_) => const TransactionSummaryScreen(),
                               ),
                             );
+                          },
+                        ),
+                        ListTile(
+                          key: const Key('drawer_group_btn'),
+                          leading: Icon(
+                            Icons.group_outlined,
+                            color: context.textPrimary,
+                          ),
+                          title: const Text(
+                            'Group',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            _showGroupOptions(this.context);
                           },
                         ),
                         StreamBuilder<List<GroupModel>>(
@@ -789,7 +906,7 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                       canvasColor: Colors.transparent,
                     ),
                     child: ReorderableListView.builder(
-                      padding: const EdgeInsets.all(16.0),
+                      padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 88.0),
                       itemCount: displayGroups.length,
                       buildDefaultDragHandles: false,
                       proxyDecorator: (Widget child, int index, Animation<double> animation) {
@@ -827,54 +944,6 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
                     ),
                   );
                 },
-              ),
-            ),
-
-            // Bottom Actions: Create Group / Join Group
-            Container(
-              padding: const EdgeInsets.all(16.0),
-              decoration: BoxDecoration(
-                color: context.bgSurface,
-                border: Border(
-                  top: BorderSide(color: context.borderSubtle),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.group_add_outlined, size: 18),
-                      label: const Text('Join Group'),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                      ),
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const JoinGroupScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12.0),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Create Group'),
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                      ),
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const CreateGroupScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
               ),
             ),
           ],

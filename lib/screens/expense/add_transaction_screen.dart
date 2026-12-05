@@ -8,12 +8,14 @@ import '../../services/suggestion_service.dart';
 import '../../services/transaction_summary_service.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
+import 'move_entry_group_sheet.dart';
 
 class AddTransactionScreen extends StatefulWidget {
   final String groupId;
   final String monthId;
   final String? groupName;
   final TransactionModel? transaction; // If provided, screen operates in Edit mode
+  final bool allowSummaryTransfer;
 
   const AddTransactionScreen({
     super.key,
@@ -21,6 +23,7 @@ class AddTransactionScreen extends StatefulWidget {
     required this.monthId,
     this.groupName,
     this.transaction,
+    this.allowSummaryTransfer = true,
   });
 
   @override
@@ -61,6 +64,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   String _summaryCategoryId = TransactionCategory.miscellaneous.id;
 
   bool get _isEditing => widget.transaction != null;
+
+  bool get _alreadyTransferredToSummary {
+    final tx = widget.transaction;
+    if (tx == null) return false;
+    final uid = AuthService.instance.currentUser?.id;
+    if (uid == null || uid.isEmpty) return false;
+    return TransactionSummaryService.instance
+        .getTransferredSourceTransactionIds(uid)
+        .contains(tx.id);
+  }
 
   String _formatNum(double val) {
     if (val <= 0) return '';
@@ -193,6 +206,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       final totalRec = parsedEntries.fold(0.0, (s, e) => s + e.amount);
       final netAmt = (parsedAmount - totalRec).abs();
 
+      TransactionModel? createdTx;
       if (_isEditing) {
         await ExpenseService.instance.updateTransaction(
           groupId: widget.groupId,
@@ -205,7 +219,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           date: _selectedDate,
         );
       } else {
-        await ExpenseService.instance.addTransaction(
+        createdTx = await ExpenseService.instance.addTransaction(
           groupId: widget.groupId,
           monthId: widget.monthId,
           name: cleanName,
@@ -217,7 +231,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         );
       }
 
-      if (_transferToSummary && netAmt > 0) {
+      if (_transferToSummary && netAmt > 0 && !_alreadyTransferredToSummary) {
         await TransactionSummaryService.instance.addTransaction(
           userId: currentUser.id,
           title: cleanName,
@@ -227,7 +241,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           type: _type == 'withdrawal' ? 'refund' : 'expense',
           sourceGroupId: widget.groupId,
           sourceGroupName: widget.groupName,
-          sourceTransactionId: widget.transaction?.id,
+          sourceTransactionId: createdTx?.id ?? widget.transaction?.id,
         );
       }
 
@@ -301,6 +315,26 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             _errorMessage = e.toString();
           });
         }
+      }
+    }
+  }
+
+  Future<void> _handleMoveToGroup() async {
+    final tx = widget.transaction;
+    if (tx == null || _isLoading) return;
+    try {
+      final moved = await showMoveTransactionToGroupSheet(
+        context: context,
+        sourceGroupId: widget.groupId,
+        sourceMonthId: widget.monthId,
+        transaction: tx,
+      );
+      if (moved && mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.toString());
       }
     }
   }
@@ -659,8 +693,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     ),
                     const SizedBox(height: 18.0),
 
-                    // Optional direct transfer to Transaction Summary with category icon
-                    Container(
+                    if (widget.allowSummaryTransfer) ...[
+                      // Optional direct transfer to Transaction Summary with category icon
+                      Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12.0,
                         vertical: 8.0,
@@ -673,86 +708,113 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.pie_chart_outline_rounded,
-                                size: 18,
-                                color: context.textPrimary,
-                              ),
-                              const SizedBox(width: 10.0),
-                              Expanded(
-                                child: Text(
-                                  'Also transfer to Transaction Summary',
-                                  style: TextStyle(
-                                    fontSize: 13.0,
-                                    fontWeight: FontWeight.w600,
-                                    color: context.textPrimary,
-                                  ),
-                                ),
-                              ),
-                              Switch(
-                                key: const Key('add_tx_transfer_summary_switch'),
-                                value: _transferToSummary,
-                                activeThumbColor: context.accentPrimary,
-                                onChanged: (val) {
-                                  setState(() {
-                                    _transferToSummary = val;
-                                    if (val) {
-                                      _summaryCategoryId =
-                                          TransactionCategory.inferFromText(
-                                        _nameController.text,
-                                        groupName: widget.groupName,
-                                      ).id;
-                                    }
-                                  });
-                                },
-                              ),
-                            ],
-                          ),
-                          if (_transferToSummary) ...[
-                            const SizedBox(height: 8.0),
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
+                          if (_alreadyTransferredToSummary)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 4.0),
                               child: Row(
-                                children: TransactionCategory.all.map((cat) {
-                                  final selected = _summaryCategoryId == cat.id;
-                                  return Padding(
-                                    padding: const EdgeInsets.only(right: 6.0),
-                                    child: ChoiceChip(
-                                      key: Key('add_tx_cat_${cat.id}'),
-                                      avatar: Icon(
-                                        cat.icon,
-                                        size: 15,
-                                        color: selected
-                                            ? context.accentOnPrimary
-                                            : cat.color,
-                                      ),
-                                      label: Text(cat.label),
-                                      selected: selected,
-                                      selectedColor: context.accentPrimary,
-                                      backgroundColor: context.bgSurface,
-                                      labelStyle: TextStyle(
-                                        fontSize: 11.5,
+                                children: [
+                                  Icon(
+                                    Icons.check_circle_outline_rounded,
+                                    size: 18,
+                                    color: Color(0xFF15803D),
+                                  ),
+                                  SizedBox(width: 10.0),
+                                  Expanded(
+                                    child: Text(
+                                      'Already transferred to Summary',
+                                      style: TextStyle(
+                                        fontSize: 13.0,
                                         fontWeight: FontWeight.w600,
-                                        color: selected
-                                            ? context.accentOnPrimary
-                                            : context.textPrimary,
-                                      ),
-                                      onSelected: (_) => setState(
-                                        () => _summaryCategoryId = cat.id,
+                                        color: Color(0xFF15803D),
                                       ),
                                     ),
-                                  );
-                                }).toList(),
+                                  ),
+                                ],
                               ),
+                            )
+                          else ...[
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.pie_chart_outline_rounded,
+                                  size: 18,
+                                  color: context.textPrimary,
+                                ),
+                                const SizedBox(width: 10.0),
+                                Expanded(
+                                  child: Text(
+                                    'Also transfer to Transaction Summary',
+                                    style: TextStyle(
+                                      fontSize: 13.0,
+                                      fontWeight: FontWeight.w600,
+                                      color: context.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                Switch(
+                                  key: const Key('add_tx_transfer_summary_switch'),
+                                  value: _transferToSummary,
+                                  activeThumbColor: context.accentPrimary,
+                                  onChanged: (val) {
+                                    setState(() {
+                                      _transferToSummary = val;
+                                      if (val) {
+                                        _summaryCategoryId =
+                                            TransactionCategory.inferFromText(
+                                          _nameController.text,
+                                          groupName: widget.groupName,
+                                        ).id;
+                                      }
+                                    });
+                                  },
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 4.0),
+                            if (_transferToSummary) ...[
+                              const SizedBox(height: 8.0),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: TransactionCategory.all.map((cat) {
+                                    final selected = _summaryCategoryId == cat.id;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(right: 6.0),
+                                      child: ChoiceChip(
+                                        key: Key('add_tx_cat_${cat.id}'),
+                                        avatar: Icon(
+                                          cat.icon,
+                                          size: 15,
+                                          color: selected
+                                              ? context.accentOnPrimary
+                                              : cat.color,
+                                        ),
+                                        label: Text(cat.label),
+                                        selected: selected,
+                                        selectedColor: context.accentPrimary,
+                                        backgroundColor: context.bgSurface,
+                                        labelStyle: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: selected
+                                              ? context.accentOnPrimary
+                                              : context.textPrimary,
+                                        ),
+                                        onSelected: (_) => setState(
+                                          () => _summaryCategoryId = cat.id,
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ),
+                              const SizedBox(height: 4.0),
+                            ],
                           ],
                         ],
                       ),
                     ),
                     const SizedBox(height: 22.0),
+                    ],
 
                     // Submit Button
                     SizedBox(
@@ -783,6 +845,26 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     ),
 
                     if (_isEditing) ...[
+                      const SizedBox(height: 12.0),
+                      SizedBox(
+                        height: 48.0,
+                        child: OutlinedButton.icon(
+                          key: const Key('edit_tx_move_group_btn'),
+                          icon: Icon(
+                            Icons.drive_file_move_outlined,
+                            color: context.textPrimary,
+                            size: 18,
+                          ),
+                          label: Text(
+                            'Move to Another Group',
+                            style: TextStyle(
+                              color: context.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onPressed: _isLoading ? null : _handleMoveToGroup,
+                        ),
+                      ),
                       const SizedBox(height: 12.0),
                       SizedBox(
                         height: 48.0,

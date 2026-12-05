@@ -4,11 +4,15 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:intl/intl.dart';
 import '../models/month_model.dart';
 import '../models/transaction_model.dart';
+import 'auth_service.dart';
 import 'suggestion_service.dart';
+import 'transaction_summary_service.dart';
 
 class ExpenseService {
   static final ExpenseService instance = ExpenseService._internal();
   ExpenseService._internal();
+
+  static int _localTxCounter = 0;
 
   // In-memory fallbacks for demo/local testing
   final Map<String, MonthModel> _mockActiveMonths = {};
@@ -292,7 +296,7 @@ class ExpenseService {
   }
 
   // Add transaction and update monthly total
-  Future<void> addTransaction({
+  Future<TransactionModel> addTransaction({
     required String groupId,
     required String monthId,
     required String name,
@@ -343,7 +347,7 @@ class ExpenseService {
           transaction.update(monthRef, {'total': newTotal});
         });
 
-        return;
+        return tx;
       } catch (_) {}
     }
 
@@ -351,7 +355,7 @@ class ExpenseService {
     final key = '${groupId}_$monthId';
     final txList = _mockTransactions.putIfAbsent(key, () => []);
     final tx = TransactionModel(
-      id: 'tx_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'tx_${now.microsecondsSinceEpoch}_${++_localTxCounter}',
       name: name.trim(),
       amount: amount,
       receivedAmount: cleanReceived,
@@ -375,10 +379,33 @@ class ExpenseService {
       _mockMonthStream.add(Map.from(_mockActiveMonths));
     }
     _mockTxStream.add(Map.from(_mockTransactions));
+    return tx;
   }
 
   // Delete transaction and update monthly total
   Future<void> deleteTransaction({
+    required String groupId,
+    required String monthId,
+    required TransactionModel transaction,
+    bool syncSummary = true,
+  }) async {
+    await _deleteTransactionRecord(
+      groupId: groupId,
+      monthId: monthId,
+      transaction: transaction,
+    );
+    if (syncSummary) {
+      final userId = AuthService.instance.currentUser?.id;
+      if (userId != null && userId.isNotEmpty) {
+        await TransactionSummaryService.instance.deleteBySourceTransactionId(
+          userId: userId,
+          sourceTransactionId: transaction.id,
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteTransactionRecord({
     required String groupId,
     required String monthId,
     required TransactionModel transaction,
@@ -395,7 +422,8 @@ class ExpenseService {
 
         await FirebaseFirestore.instance.runTransaction((t) async {
           final monthSnap = await t.get(monthRef);
-          final currentTotal = (monthSnap.data()?['total'] as num?)?.toDouble() ?? 0.0;
+          final currentTotal =
+              (monthSnap.data()?['total'] as num?)?.toDouble() ?? 0.0;
           final newTotal = currentTotal - transaction.signedAmount;
 
           t.delete(txRef);
@@ -409,6 +437,83 @@ class ExpenseService {
     final txList = _mockTransactions[key] ?? [];
     txList.removeWhere((t) => t.id == transaction.id);
 
+    _syncMockMonthTotal(groupId, monthId);
+    _mockMonthStream.add(Map.from(_mockActiveMonths));
+    _mockTxStream.add(Map.from(_mockTransactions));
+  }
+
+  /// Deletes a transaction by [transactionId] across any month of [groupId].
+  Future<void> deleteTransactionById({
+    required String groupId,
+    required String transactionId,
+    bool syncSummary = true,
+  }) async {
+    if (groupId.isEmpty || transactionId.isEmpty) return;
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final monthsSnap = await FirebaseFirestore.instance
+            .collection('groups')
+            .doc(groupId)
+            .collection('months')
+            .get();
+        for (final monthDoc in monthsSnap.docs) {
+          final txRef =
+              monthDoc.reference.collection('transactions').doc(transactionId);
+          final deleted =
+              await FirebaseFirestore.instance.runTransaction<bool>((t) async {
+            final txSnap = await t.get(txRef);
+            final monthSnap = await t.get(monthDoc.reference);
+            if (!txSnap.exists) return false;
+            final tx = TransactionModel.fromMap(txSnap.id, txSnap.data()!);
+            final currentTotal =
+                (monthSnap.data()?['total'] as num?)?.toDouble() ?? 0.0;
+            t.delete(txRef);
+            t.update(
+              monthDoc.reference,
+              {'total': currentTotal - tx.signedAmount},
+            );
+            return true;
+          });
+          if (deleted) {
+            if (syncSummary) {
+              final userId = AuthService.instance.currentUser?.id;
+              if (userId != null && userId.isNotEmpty) {
+                await TransactionSummaryService.instance
+                    .deleteBySourceTransactionId(
+                  userId: userId,
+                  sourceTransactionId: transactionId,
+                );
+              }
+            }
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final prefix = '${groupId}_';
+    for (final entry in _mockTransactions.entries) {
+      if (!entry.key.startsWith(prefix)) continue;
+      final list = entry.value;
+      final idx = list.indexWhere((t) => t.id == transactionId);
+      if (idx != -1) {
+        final tx = list[idx];
+        final monthId = entry.key.substring(prefix.length);
+        await deleteTransaction(
+          groupId: groupId,
+          monthId: monthId,
+          transaction: tx,
+          syncSummary: syncSummary,
+        );
+        return;
+      }
+    }
+  }
+
+  void _syncMockMonthTotal(String groupId, String monthId) {
+    final key = '${groupId}_$monthId';
+    final txList = _mockTransactions[key] ?? [];
     double newTotal = 0.0;
     for (final item in txList) {
       newTotal += item.signedAmount;
@@ -417,9 +522,7 @@ class ExpenseService {
     final currentMonth = _mockActiveMonths[groupId];
     if (currentMonth != null && currentMonth.id == monthId) {
       _mockActiveMonths[groupId] = currentMonth.copyWith(total: newTotal);
-      _mockMonthStream.add(Map.from(_mockActiveMonths));
     } else {
-      // Check in completed months
       final completedList = _mockCompletedMonths[groupId];
       if (completedList != null) {
         final idx = completedList.indexWhere((m) => m.id == monthId);
@@ -428,6 +531,78 @@ class ExpenseService {
         }
       }
     }
+  }
+
+  /// Move an existing transaction cleanly from [sourceGroupId]/[sourceMonthId]
+  /// into the active month of [targetGroupId], preserving its id and updating
+  /// both months' totals atomically.
+  Future<void> moveTransactionToGroup({
+    required String sourceGroupId,
+    required String sourceMonthId,
+    required String targetGroupId,
+    required TransactionModel transaction,
+  }) async {
+    if (sourceGroupId == targetGroupId) return;
+
+    final targetMonth = await getOrCreateActiveMonth(targetGroupId);
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final sourceMonthRef = FirebaseFirestore.instance
+            .collection('groups')
+            .doc(sourceGroupId)
+            .collection('months')
+            .doc(sourceMonthId);
+        final sourceTxRef = sourceMonthRef
+            .collection('transactions')
+            .doc(transaction.id);
+
+        final targetMonthRef = FirebaseFirestore.instance
+            .collection('groups')
+            .doc(targetGroupId)
+            .collection('months')
+            .doc(targetMonth.id);
+        final targetTxRef = targetMonthRef
+            .collection('transactions')
+            .doc(transaction.id);
+
+        await FirebaseFirestore.instance.runTransaction((t) async {
+          final sourceMonthSnap = await t.get(sourceMonthRef);
+          final targetMonthSnap = await t.get(targetMonthRef);
+          final sourceTxSnap = await t.get(sourceTxRef);
+          if (!sourceTxSnap.exists) return;
+
+          final currentSourceTotal =
+              (sourceMonthSnap.data()?['total'] as num?)?.toDouble() ?? 0.0;
+          final currentTargetTotal =
+              (targetMonthSnap.data()?['total'] as num?)?.toDouble() ?? 0.0;
+
+          final delta = transaction.signedAmount;
+          final txData = sourceTxSnap.data() ?? transaction.toMap();
+
+          t.set(targetTxRef, txData);
+          t.delete(sourceTxRef);
+          t.update(sourceMonthRef, {'total': currentSourceTotal - delta});
+          t.update(targetMonthRef, {'total': currentTargetTotal + delta});
+        });
+        return;
+      } catch (_) {}
+    }
+
+    // Mock fallback
+    final sourceKey = '${sourceGroupId}_$sourceMonthId';
+    final sourceList = _mockTransactions[sourceKey] ?? [];
+    final removedIdx = sourceList.indexWhere((t) => t.id == transaction.id);
+    if (removedIdx == -1) return;
+    final movedTx = sourceList.removeAt(removedIdx);
+
+    final targetKey = '${targetGroupId}_${targetMonth.id}';
+    final targetList = _mockTransactions.putIfAbsent(targetKey, () => []);
+    targetList.add(movedTx);
+
+    _syncMockMonthTotal(sourceGroupId, sourceMonthId);
+    _syncMockMonthTotal(targetGroupId, targetMonth.id);
+    _mockMonthStream.add(Map.from(_mockActiveMonths));
     _mockTxStream.add(Map.from(_mockTransactions));
   }
 

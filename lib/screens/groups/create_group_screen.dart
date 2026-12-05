@@ -15,6 +15,8 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   int _maxMembers = 2; // Default to 2 members, configurable up to 10
+  bool _trackInSummary = false;
+  bool _cashEnabled = false;
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -41,6 +43,8 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
         userId: currentUser.id,
         userName: currentUser.name,
         maxMembers: _maxMembers,
+        trackInSummary: _trackInSummary,
+        cashEnabled: _cashEnabled,
       );
 
       if (mounted) {
@@ -232,7 +236,45 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 32.0),
+                    const SizedBox(height: 16.0),
+
+                    CheckboxListTile(
+                      key: const Key('create_group_summary_toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: context.accentPrimary,
+                      title: Text(
+                        'Move entries to Summary',
+                        style: TextStyle(
+                          fontSize: 14.0,
+                          fontWeight: FontWeight.w600,
+                          color: context.textPrimary,
+                        ),
+                      ),
+                      value: _trackInSummary,
+                      onChanged: (val) =>
+                          setState(() => _trackInSummary = val ?? false),
+                    ),
+                    CheckboxListTile(
+                      key: const Key('create_group_cash_toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: context.accentPrimary,
+                      title: Text(
+                        'Cash option',
+                        style: TextStyle(
+                          fontSize: 14.0,
+                          fontWeight: FontWeight.w600,
+                          color: context.textPrimary,
+                        ),
+                      ),
+                      value: _cashEnabled,
+                      onChanged: (val) =>
+                          setState(() => _cashEnabled = val ?? false),
+                    ),
+                    const SizedBox(height: 20.0),
 
                     SizedBox(
                       height: 48.0,

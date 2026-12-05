@@ -147,6 +147,7 @@ class _SummaryTransactionEntrySheetState
   }
 
   Future<void> _save() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
     final parsedAmt = double.tryParse(_amountController.text.trim()) ?? 0.0;
     if (parsedAmt <= 0) return;
