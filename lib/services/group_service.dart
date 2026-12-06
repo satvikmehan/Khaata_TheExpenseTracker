@@ -223,9 +223,9 @@ class GroupService {
     bool trackInSummary = false,
     bool cashEnabled = false,
   }) async {
-    final inviteCode = _generateInviteCode();
-    final now = DateTime.now();
     final clampedMax = maxMembers.clamp(1, 10);
+    final inviteCode = clampedMax > 1 ? _generateInviteCode() : '';
+    final now = DateTime.now();
     final trackedBy = trackInSummary ? [userId] : const <String>[];
     final creatorName = (userName != null && userName.trim().isNotEmpty)
         ? userName.trim()
@@ -303,6 +303,9 @@ class GroupService {
     String? userName,
   }) async {
     final cleanCode = inviteCode.trim().toUpperCase();
+    if (cleanCode.isEmpty) {
+      throw Exception('Please enter an invite code.');
+    }
     final joiningName = (userName != null && userName.trim().isNotEmpty)
         ? userName.trim()
         : (AuthService.instance.currentUser?.name ?? 'Member');

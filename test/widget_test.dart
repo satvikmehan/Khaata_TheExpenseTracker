@@ -5,6 +5,7 @@ import 'package:expense_tracker/models/cash_transaction_model.dart';
 import 'package:expense_tracker/models/group_model.dart';
 import 'package:expense_tracker/models/month_model.dart';
 import 'package:expense_tracker/models/transaction_model.dart';
+import 'package:expense_tracker/models/unsettled_sms_model.dart';
 import 'package:expense_tracker/screens/cash/cash_tab.dart';
 import 'package:expense_tracker/widgets/transaction_tile.dart';
 import 'package:expense_tracker/screens/expense/expense_home_screen.dart';
@@ -2098,7 +2099,9 @@ void main() {
       date: DateTime(2026, 11, 16),
     );
 
-    await tester.pumpWidget(const MaterialApp(home: UdhaarScreen()));
+    await tester.pumpWidget(
+      const MaterialApp(key: ValueKey('udhaar_recent_app'), home: UdhaarScreen()),
+    );
     await tester.pumpAndSettle();
 
     // No Share button on UdhaarScreen AppBar; top Net Summary shows NET TO RECEIVE ₹500
@@ -2240,7 +2243,12 @@ void main() {
     expect(unsettled.first.merchantOrParty.toLowerCase(), contains('ritvik mehan'));
 
     // 2. Settings gear icon opens Alert Settings with Same-Time Duplicate Guard, keeping UnsettledAlerts clean
-    await tester.pumpWidget(const MaterialApp(home: UnsettledSmsScreen()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        key: ValueKey('alerts_recent_app'),
+        home: UnsettledSmsScreen(),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('unsettled_settings_btn')), findsOneWidget);
@@ -3169,7 +3177,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // UnsettledAlerts AppBar no longer has the + manual entry icon
-    await tester.pumpWidget(const MaterialApp(home: UnsettledSmsScreen()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        key: ValueKey('alerts_recent_app'),
+        home: UnsettledSmsScreen(),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('unsettled_manual_add_btn')), findsNothing);
 
@@ -3404,7 +3417,12 @@ void main() {
     );
 
     // 1. UnsettledSmsScreen shows only alerts and moves all option cards into Settings
-    await tester.pumpWidget(const MaterialApp(home: UnsettledSmsScreen()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        key: ValueKey('alerts_recent_app'),
+        home: UnsettledSmsScreen(),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('No unsettled alerts'), findsOneWidget);
@@ -3643,6 +3661,376 @@ void main() {
 
     expect(find.text('House Cash'), findsOneWidget);
     expect(find.byTooltip('Cash'), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Single-member groups omit and hide invite codes on GroupsScreen and Group Info',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'SoloUser',
+    );
+
+    final soloGroup = await GroupService.instance.createGroup(
+      name: 'Mess Food',
+      userId: user.id,
+      maxMembers: 1,
+    );
+    expect(soloGroup.inviteCode, isEmpty);
+    expect(soloGroup.supportsInvite, isFalse);
+
+    final multiGroup = await GroupService.instance.createGroup(
+      name: 'House Spending',
+      userId: user.id,
+      maxMembers: 2,
+    );
+    expect(multiGroup.inviteCode, isNotEmpty);
+    expect(multiGroup.supportsInvite, isTrue);
+
+    // Empty invite code cannot match 1-member groups
+    await expectLater(
+      () => GroupService.instance.joinGroupByCode(
+        inviteCode: '',
+        userId: 'other_user',
+      ),
+      throwsException,
+    );
+
+    // GroupsScreen shows invite code only for multi-member group
+    await tester.pumpWidget(const MaterialApp(home: GroupsScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mess Food'), findsOneWidget);
+    expect(find.text('House Spending'), findsOneWidget);
+    expect(find.text('Invite Code: '), findsOneWidget);
+    expect(find.text(multiGroup.inviteCode), findsOneWidget);
+
+    // Open solo group and verify INVITE CODE is hidden in Group Info
+    await tester.tap(find.text('Mess Food'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Group Details & Invite Code'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('INVITE CODE'), findsNothing);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Top-right floating button on GroupsScreen lists recently added group transactions only',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'RecentTxUser',
+    );
+
+    final outing = await GroupService.instance.createGroup(
+      name: 'Outing Food',
+      userId: user.id,
+      maxMembers: 1,
+    );
+    final house = await GroupService.instance.createGroup(
+      name: 'House Spending',
+      userId: user.id,
+      maxMembers: 2,
+    );
+    final outingMonth =
+        await ExpenseService.instance.getOrCreateActiveMonth(outing.id);
+    final houseMonth =
+        await ExpenseService.instance.getOrCreateActiveMonth(house.id);
+
+    final chaap = await ExpenseService.instance.addTransaction(
+      groupId: outing.id,
+      monthId: outingMonth.id,
+      name: 'Chaap',
+      amount: 200,
+      type: 'expense',
+      date: DateTime.now(),
+      createdBy: user.id,
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    final milk = await ExpenseService.instance.addTransaction(
+      groupId: house.id,
+      monthId: houseMonth.id,
+      name: 'Milk',
+      amount: 112,
+      type: 'expense',
+      date: DateTime.now().subtract(const Duration(days: 2)),
+      createdBy: user.id,
+    );
+
+    // Non-group entries (Udhaar, Splitwise, direct Summary) should NOT appear
+    final person = await UdhaarService.instance.addPerson(
+      userId: user.id,
+      name: 'Karan',
+    );
+    await UdhaarService.instance.addTransaction(
+      userId: user.id,
+      personId: person.id,
+      type: '+',
+      amount: 500,
+      note: 'Udhaar Entry',
+      date: DateTime.now(),
+    );
+    final sw = await SplitwiseService.instance.createGroup(
+      userId: user.id,
+      name: 'Party',
+      date: DateTime.now(),
+      members: ['RecentTxUser', 'Karan'],
+    );
+    await SplitwiseService.instance.addExpense(
+      userId: user.id,
+      groupId: sw.id,
+      description: 'Splitwise Pizza',
+      amount: 600,
+      paidBy: 'RecentTxUser',
+      involvedMembers: ['RecentTxUser', 'Karan'],
+      date: DateTime.now(),
+    );
+    await TransactionSummaryService.instance.addTransaction(
+      userId: user.id,
+      title: 'Direct Summary Entry',
+      amount: 99,
+      categoryId: TransactionCategory.food.id,
+      date: DateTime.now(),
+    );
+
+    await tester.pumpWidget(const MaterialApp(home: GroupsScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('groups_recent_tx_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('groups_recent_tx_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recent Group Transactions'), findsOneWidget);
+    expect(find.text('Milk'), findsOneWidget);
+    expect(find.text('Chaap'), findsOneWidget);
+    expect(find.text('Udhaar Entry'), findsNothing);
+    expect(find.text('Splitwise Pizza'), findsNothing);
+    expect(find.text('Direct Summary Entry'), findsNothing);
+
+    // Most recently added (Milk) appears above earlier added (Chaap)
+    final milkY =
+        tester.getTopLeft(find.byKey(Key('recent_group_tx_${milk.id}'))).dy;
+    final chaapY =
+        tester.getTopLeft(find.byKey(Key('recent_group_tx_${chaap.id}'))).dy;
+    expect(milkY, lessThan(chaapY));
+
+    // Tapping a recent transaction navigates straight to its group
+    await tester.tap(find.byKey(Key('recent_group_tx_${milk.id}')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExpenseHomeScreen), findsOneWidget);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Udhaar, Alerts, and Groups recent lists enforce last-10 cap and show isolated sources',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'RecentCapUser',
+    );
+
+    // 1. Groups recent shows only last 10 of 12 group entries
+    final group = await GroupService.instance.createGroup(
+      name: 'Daily Group',
+      userId: user.id,
+      maxMembers: 1,
+    );
+    final month = await ExpenseService.instance.getOrCreateActiveMonth(group.id);
+    for (int i = 1; i <= 12; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2)),
+      );
+      await ExpenseService.instance.addTransaction(
+        groupId: group.id,
+        monthId: month.id,
+        name: 'GroupTx $i',
+        amount: 10.0 * i,
+        type: 'expense',
+        date: DateTime.now(),
+        createdBy: user.id,
+      );
+    }
+
+    await tester.pumpWidget(const MaterialApp(home: GroupsScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('groups_recent_tx_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('GroupTx 12'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.text('GroupTx 3'), findsOneWidget);
+    expect(find.text('GroupTx 2'), findsNothing);
+    expect(find.text('GroupTx 1'), findsNothing);
+    await tester.tap(find.byIcon(Icons.close).last);
+    await tester.pumpAndSettle();
+
+    // 2. Udhaar recent shows only Udhaar entries capped to last 10
+    final karan = await UdhaarService.instance.addPerson(
+      userId: user.id,
+      name: 'Karan',
+    );
+    for (int i = 1; i <= 12; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2)),
+      );
+      await UdhaarService.instance.addTransaction(
+        userId: user.id,
+        personId: karan.id,
+        type: '+',
+        amount: 50.0 + i,
+        note: 'UdhaarTx $i',
+        date: DateTime.now(),
+      );
+    }
+
+    await tester.pumpWidget(
+      const MaterialApp(key: ValueKey('udhaar_recent_app'), home: UdhaarScreen()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('udhaar_recent_tx_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('udhaar_recent_tx_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recent Udhaar Transactions'), findsOneWidget);
+    expect(find.text('UdhaarTx 12'), findsOneWidget);
+    expect(find.text('GroupTx 12'), findsNothing);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.text('UdhaarTx 3'), findsOneWidget);
+    expect(find.text('UdhaarTx 2'), findsNothing);
+    expect(find.text('UdhaarTx 1'), findsNothing);
+
+    await tester.tap(find.text('UdhaarTx 3'));
+    await tester.pumpAndSettle();
+    expect(find.byType(UdhaarDetailScreen), findsOneWidget);
+
+    // 3. Alerts recent stores last 10 only (including added/declined/pending)
+    final baseMs = DateTime(2026, 12, 1, 9, 0).millisecondsSinceEpoch;
+    for (int i = 1; i <= 12; i++) {
+      await SmsService.instance.ingestRawMessage(
+        userId: user.id,
+        source: 'sms',
+        sender: 'HDFCBK',
+        body: 'Rs ${100 + i}.00 debited from A/c XX9217 at Merchant$i',
+        timestampMs: baseMs + i * 120000,
+        externalId: 'recent_alert_$i',
+      );
+    }
+    final unsettledNow = SmsService.instance.getCachedUnsettled(user.id);
+    await SmsService.instance.markSettled(
+      userId: user.id,
+      entryId: unsettledNow.first.id,
+    );
+    await SmsService.instance.declineEntry(
+      userId: user.id,
+      entryId: unsettledNow[1].id,
+    );
+
+    final storedRecentAlerts = SmsService.instance.getRecentAlerts(user.id);
+    expect(storedRecentAlerts.length, 10);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        key: ValueKey('alerts_recent_app'),
+        home: UnsettledSmsScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('alerts_recent_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('alerts_recent_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recent Alerts'), findsOneWidget);
+    expect(find.text('Declined'), findsOneWidget);
+    expect(find.text('Added'), findsOneWidget);
+    expect(
+      storedRecentAlerts.any((r) => r.alert.body.contains('at Merchant1 ')),
+      isFalse,
+    );
+    expect(find.text('Merchant1'), findsNothing);
+    expect(find.text('Merchant2'), findsNothing);
+
+    await AuthService.instance.logOut();
+  });
+
+  testWidgets(
+      'Recent Alerts saves added and rejected alerts even across cold start and fallback entries',
+      (WidgetTester tester) async {
+    await AuthService.instance.logOut();
+    final user = await AuthService.instance.verifyOtpAndSignIn(
+      smsCode: '123456',
+      name: 'PersistAlertsUser',
+    );
+
+    final addedEntry = UnsettledSmsModel(
+      id: 'fallback_added_1',
+      userId: user.id,
+      source: 'email',
+      sender: 'alerts@axisbank.com',
+      body: 'INR 700.00 debited from A/c XX9217 at Amisha',
+      amount: 700,
+      type: 'debit',
+      merchantOrParty: 'Amisha',
+      date: DateTime(2026, 11, 30, 23, 50),
+      createdAt: DateTime(2026, 11, 30, 23, 50),
+    );
+    final declinedEntry = UnsettledSmsModel(
+      id: 'fallback_declined_1',
+      userId: user.id,
+      source: 'sms',
+      sender: 'HDFCBK',
+      body: 'Rs 250.00 debited from A/c XX9217 at Swiggy',
+      amount: 250,
+      type: 'debit',
+      merchantOrParty: 'Swiggy',
+      date: DateTime(2026, 11, 30, 22, 10),
+      createdAt: DateTime(2026, 11, 30, 22, 10),
+    );
+
+    // Save added & rejected alerts even when not pre-populated in _unsettledByUser
+    await SmsService.instance.markSettled(
+      userId: user.id,
+      entryId: addedEntry.id,
+      entry: addedEntry,
+    );
+    await SmsService.instance.declineEntry(
+      userId: user.id,
+      entryId: declinedEntry.id,
+      entry: declinedEntry,
+    );
+
+    // Simulate cold start where SharedPreferences exists on disk, _prefs == null,
+    // and getRecentAlerts() is queried before initialize().
+    SmsService.instance.clearMockData();
+    expect(SmsService.instance.getRecentAlerts(user.id), isEmpty);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        key: ValueKey('cold_alerts_recent_app'),
+        home: UnsettledSmsScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('alerts_recent_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Recent Alerts'), findsOneWidget);
+    expect(find.text('Amisha'), findsOneWidget);
+    expect(find.text('Swiggy'), findsOneWidget);
+    expect(find.text('Added'), findsOneWidget);
+    expect(find.text('Declined'), findsOneWidget);
 
     await AuthService.instance.logOut();
   });

@@ -16,6 +16,7 @@ import '../expense/expense_home_screen.dart';
 import 'archived_groups_screen.dart';
 import 'create_group_screen.dart';
 import 'join_group_screen.dart';
+import 'recent_group_transactions_sheet.dart';
 import '../sms/settle_sms_sheet.dart';
 import '../sms/unsettled_sms_screen.dart';
 import '../udhaar/udhaar_screen.dart';
@@ -984,6 +985,31 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
             ),
           ),
         ),
+        Positioned(
+          top: 8.0,
+          right: 14.0,
+          child: Material(
+            color: context.bgSurface,
+            elevation: 2.5,
+            shadowColor: Colors.black.withValues(alpha: 0.14),
+            shape: CircleBorder(
+              side: BorderSide(color: context.borderSubtle, width: 1.0),
+            ),
+            child: IconButton(
+              key: const Key('groups_recent_tx_btn'),
+              tooltip: 'Recent Group Transactions',
+              icon: Icon(
+                Icons.receipt_long_outlined,
+                size: 21,
+                color: context.textPrimary,
+              ),
+              onPressed: () => showRecentGroupTransactionsSheet(
+                context: this.context,
+                userId: currentUser.id,
+              ),
+            ),
+          ),
+        ),
       ],
     ),
   ),
@@ -1088,45 +1114,47 @@ class _GroupsScreenState extends State<GroupsScreen> with WidgetsBindingObserver
             const SizedBox(height: 12.0),
             Row(
               children: [
-                Text(
-                  'Invite Code: ',
-                  style: TextStyle(
-                    fontSize: 12.0,
-                    color: context.textMuted,
-                  ),
-                ),
-                Text(
-                  group.inviteCode,
-                  style: TextStyle(
-                    fontSize: 13.0,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.0,
-                    color: context.textPrimary,
-                  ),
-                ),
-                const SizedBox(width: 8.0),
-                InkWell(
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: group.inviteCode));
-                    final messenger = ScaffoldMessenger.of(context);
-                    messenger.clearSnackBars();
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text('Invite code "${group.inviteCode}" copied!'),
-                        duration: const Duration(seconds: 2),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(4.0),
-                    child: Icon(
-                      Icons.copy_rounded,
-                      size: 14.0,
+                if (group.supportsInvite) ...[
+                  Text(
+                    'Invite Code: ',
+                    style: TextStyle(
+                      fontSize: 12.0,
                       color: context.textMuted,
                     ),
                   ),
-                ),
+                  Text(
+                    group.inviteCode,
+                    style: TextStyle(
+                      fontSize: 13.0,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.0,
+                      color: context.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 8.0),
+                  InkWell(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: group.inviteCode));
+                      final messenger = ScaffoldMessenger.of(context);
+                      messenger.clearSnackBars();
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text('Invite code "${group.inviteCode}" copied!'),
+                          duration: const Duration(seconds: 2),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(4.0),
+                      child: Icon(
+                        Icons.copy_rounded,
+                        size: 14.0,
+                        color: context.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
                 const Spacer(),
                 Text(
                   'Open Tracker →',

@@ -97,7 +97,9 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                     ),
                     const SizedBox(height: 6.0),
                     Text(
-                      'An invite code will be automatically generated so other members can join.',
+                      _maxMembers == 1
+                          ? 'Personal single-member room (no invite code needed).'
+                          : 'An invite code will be automatically generated so other members can join.',
                       style: TextStyle(
                         fontSize: 14.0,
                         color: context.textSecondary,

@@ -5,6 +5,7 @@ import '../../services/email_service.dart';
 import '../../services/sms_service.dart';
 import '../../theme/app_colors.dart';
 import 'alert_settings_screen.dart';
+import 'recent_alerts_sheet.dart';
 import 'settle_sms_sheet.dart';
 
 class UnsettledSmsScreen extends StatefulWidget {
@@ -160,6 +161,15 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen>
         appBar: AppBar(
           title: const Text('Unsettled Alerts'),
           actions: [
+            IconButton(
+              key: const Key('alerts_recent_btn'),
+              tooltip: 'Recent Alerts',
+              icon: const Icon(Icons.receipt_long_outlined),
+              onPressed: () => showRecentAlertsSheet(
+                context: context,
+                userId: user.id,
+              ),
+            ),
             if (_hasSmsPermission || gmailEnabled || _notifAccessEnabled)
               IconButton(
                 tooltip: 'Scan SMS & Mail',
@@ -380,6 +390,7 @@ class _UnsettledSmsScreenState extends State<UnsettledSmsScreen>
                         await SmsService.instance.declineEntry(
                           userId: userId,
                           entryId: entry.id,
+                          entry: entry,
                         );
                         if (mounted) {
                           _showQuickToast('Entry declined', durationMs: 900);

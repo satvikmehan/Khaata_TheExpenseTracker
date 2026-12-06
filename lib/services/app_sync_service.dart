@@ -43,6 +43,7 @@ class AppSyncService {
         UpiService.instance.syncFromRemoteIfNeeded(userId),
         ThemeService.instance.syncFromRemote(userId),
         SmsService.instance.syncPreferencesFromRemote(userId),
+        SmsService.instance.loadRecentAlertsOnce(userId),
         SuggestionService.instance.syncForUser(userId),
       ]);
     } catch (e) {

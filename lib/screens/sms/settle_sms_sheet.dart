@@ -355,6 +355,7 @@ class _SettleSmsSheetState extends State<SettleSmsSheet> {
         await SmsService.instance.markSettled(
           userId: user.id,
           entryId: widget.entry!.id,
+          entry: widget.entry,
         );
       }
 

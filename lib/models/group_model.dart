@@ -27,6 +27,8 @@ class GroupModel {
 
   bool get isFull => members.length >= maxMembers;
 
+  bool get supportsInvite => maxMembers > 1 && inviteCode.isNotEmpty;
+
   bool isArchivedFor(String userId) => archivedBy.contains(userId);
 
   bool isSummaryTrackedFor(String userId) => summaryTrackedBy.contains(userId);

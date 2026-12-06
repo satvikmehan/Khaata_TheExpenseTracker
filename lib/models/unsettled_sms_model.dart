@@ -127,3 +127,51 @@ class UnsettledSmsModel {
     );
   }
 }
+
+/// Snapshot of a recently detected or handled alert, capped to the last 10.
+class RecentAlertModel {
+  final UnsettledSmsModel alert;
+  final String status; // 'pending' | 'added' | 'declined'
+  final DateTime recordedAt;
+
+  const RecentAlertModel({
+    required this.alert,
+    required this.status,
+    required this.recordedAt,
+  });
+
+  String get statusLabel {
+    switch (status) {
+      case 'added':
+        return 'Added';
+      case 'declined':
+        return 'Declined';
+      default:
+        return 'Pending';
+    }
+  }
+
+  Map<String, dynamic> toJsonMap() => {
+        'alert': alert.toJsonMap(),
+        'status': status,
+        'recordedAtMs': recordedAt.millisecondsSinceEpoch,
+      };
+
+  factory RecentAlertModel.fromJson(Map<String, dynamic> map) {
+    final alertMap = Map<String, dynamic>.from(
+      (map['alert'] as Map?) ?? const <String, dynamic>{},
+    );
+    final alert = UnsettledSmsModel.fromMap(
+      alertMap['id'] as String? ?? '',
+      alertMap,
+    );
+    return RecentAlertModel(
+      alert: alert,
+      status: map['status'] as String? ?? 'pending',
+      recordedAt: DateTime.fromMillisecondsSinceEpoch(
+        (map['recordedAtMs'] as num?)?.toInt() ??
+            alert.createdAt.millisecondsSinceEpoch,
+      ),
+    );
+  }
+}

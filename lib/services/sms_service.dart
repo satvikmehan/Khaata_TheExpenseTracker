@@ -70,6 +70,9 @@ class SmsService {
   final Map<String, List<UnsettledSmsModel>> _unsettledByUser = {};
   final Map<String, Set<String>> _processedIdsByUser = {};
   final Map<String, List<_TxSignature>> _recentSignaturesByUser = {};
+  final Map<String, List<RecentAlertModel>> _recentAlertsByUser = {};
+  final Set<String> _loadedPrefsUsers = {};
+  static const int maxRecentAlerts = 10;
   final StreamController<Map<String, List<UnsettledSmsModel>>> _unsettledStreamController =
       StreamController<Map<String, List<UnsettledSmsModel>>>.broadcast();
 
@@ -91,6 +94,8 @@ class SmsService {
     _unsettledByUser.clear();
     _processedIdsByUser.clear();
     _recentSignaturesByUser.clear();
+    _recentAlertsByUser.clear();
+    _loadedPrefsUsers.clear();
     _unsettledStreamController.add({});
   }
 
@@ -142,33 +147,54 @@ class SmsService {
   String _unsettledStorageKey(String userId) => 'unsettled_sms_list_$userId';
   String _processedStorageKey(String userId) => 'processed_sms_ids_$userId';
   String _signaturesStorageKey(String userId) => 'recent_tx_sigs_$userId';
+  String _recentAlertsStorageKey(String userId) => 'recent_alerts_log_$userId';
   String _lastSyncKey(String userId) => 'sms_last_sync_ms_$userId';
   static const String _sameTimeDedupKey = 'sms_same_time_dedup_enabled';
 
   void _ensureUserLoaded(String userId) {
-    if (_unsettledByUser.containsKey(userId)) return;
+    if (_loadedPrefsUsers.contains(userId)) return;
+    if (_prefs != null) {
+      _loadedPrefsUsers.add(userId);
+    } else if (_unsettledByUser.containsKey(userId)) {
+      return;
+    }
+
+    final existingUnsettled =
+        List<UnsettledSmsModel>.from(_unsettledByUser[userId] ?? const []);
+    final existingProcessed =
+        Set<String>.from(_processedIdsByUser[userId] ?? const <String>{});
+    final existingSigs =
+        List<_TxSignature>.from(_recentSignaturesByUser[userId] ?? const []);
+    final existingRecent =
+        List<RecentAlertModel>.from(_recentAlertsByUser[userId] ?? const []);
+
+    final rawProcessed = _prefs?.getStringList(_processedStorageKey(userId)) ?? [];
+    final processedSet = {...rawProcessed, ...existingProcessed};
+    _processedIdsByUser[userId] = processedSet;
 
     final rawList = _prefs?.getString(_unsettledStorageKey(userId));
     if (rawList != null && rawList.isNotEmpty) {
       try {
         final decoded = jsonDecode(rawList) as List<dynamic>;
-        _unsettledByUser[userId] = decoded
+        final loaded = decoded
             .map((item) => UnsettledSmsModel.fromMap(
                   (item['id'] as String?) ?? '',
                   Map<String, dynamic>.from(item as Map),
                 ))
-            .toList()
+            .where((e) => !processedSet.contains(e.id))
+            .toList();
+        final byId = <String, UnsettledSmsModel>{
+          for (final e in loaded) e.id: e,
+          for (final e in existingUnsettled) e.id: e,
+        };
+        _unsettledByUser[userId] = byId.values.toList()
           ..sort((a, b) => b.date.compareTo(a.date));
       } catch (_) {
-        _unsettledByUser[userId] = [];
+        _unsettledByUser[userId] = existingUnsettled;
       }
     } else {
-      _unsettledByUser[userId] = [];
+      _unsettledByUser[userId] = existingUnsettled;
     }
-
-    final rawProcessed = _prefs?.getStringList(_processedStorageKey(userId)) ?? [];
-    final processedSet = rawProcessed.toSet();
-    _processedIdsByUser[userId] = processedSet;
 
     if (_sameTimeDedupEnabled && (_unsettledByUser[userId]?.length ?? 0) > 1) {
       final collapseResult = _collapseDuplicates(_unsettledByUser[userId]!, processedSet);
@@ -179,15 +205,70 @@ class SmsService {
     if (rawSigs != null && rawSigs.isNotEmpty) {
       try {
         final decoded = jsonDecode(rawSigs) as List<dynamic>;
-        _recentSignaturesByUser[userId] = decoded
+        final loadedSigs = decoded
             .map((item) => _TxSignature.fromJson(Map<String, dynamic>.from(item as Map)))
             .toList();
+        final byId = <String, _TxSignature>{
+          for (final s in loadedSigs) s.id: s,
+          for (final s in existingSigs) s.id: s,
+        };
+        _recentSignaturesByUser[userId] = byId.values.toList();
       } catch (_) {
-        _recentSignaturesByUser[userId] = [];
+        _recentSignaturesByUser[userId] = existingSigs;
       }
     } else {
-      _recentSignaturesByUser[userId] = [];
+      _recentSignaturesByUser[userId] = existingSigs;
     }
+
+    final rawRecent = _prefs?.getString(_recentAlertsStorageKey(userId));
+    if (rawRecent != null && rawRecent.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawRecent) as List<dynamic>;
+        final loadedRecent = decoded
+            .whereType<Map>()
+            .map((item) => RecentAlertModel.fromJson(Map<String, dynamic>.from(item)))
+            .toList();
+        _recentAlertsByUser[userId] =
+            _mergeRecentAlerts([...loadedRecent, ...existingRecent]);
+      } catch (_) {
+        _recentAlertsByUser[userId] = _mergeRecentAlerts(existingRecent);
+      }
+    } else {
+      _recentAlertsByUser[userId] = _mergeRecentAlerts(existingRecent);
+    }
+
+    // Backfill any currently unsettled alerts if not yet represented in recent list.
+    final recentList = _recentAlertsByUser[userId]!;
+    if (recentList.length < maxRecentAlerts) {
+      for (final item in _unsettledByUser[userId]!) {
+        if (recentList.length >= maxRecentAlerts) break;
+        if (!recentList.any((r) => r.alert.id == item.id)) {
+          recentList.add(
+            RecentAlertModel(
+              alert: item,
+              status: 'pending',
+              recordedAt: item.createdAt,
+            ),
+          );
+        }
+      }
+      _recentAlertsByUser[userId] = _mergeRecentAlerts(recentList);
+    }
+  }
+
+  List<RecentAlertModel> _mergeRecentAlerts(List<RecentAlertModel> items) {
+    final byId = <String, RecentAlertModel>{};
+    for (final item in items) {
+      final id = item.alert.id;
+      if (id.isEmpty) continue;
+      final prev = byId[id];
+      if (prev == null || item.recordedAt.isAfter(prev.recordedAt)) {
+        byId[id] = item;
+      }
+    }
+    final merged = byId.values.toList()
+      ..sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
+    return merged.take(maxRecentAlerts).toList();
   }
 
   Future<void> _saveLocalState(String userId) async {
@@ -215,9 +296,96 @@ class SmsService {
         _signaturesStorageKey(userId),
         jsonEncode(boundedSigs.map((s) => s.toJson()).toList()),
       );
+
+      final recentAlerts = _recentAlertsByUser[userId] ?? [];
+      final boundedAlerts = recentAlerts.take(maxRecentAlerts).toList();
+      _recentAlertsByUser[userId] = boundedAlerts;
+      await _prefs?.setString(
+        _recentAlertsStorageKey(userId),
+        jsonEncode(boundedAlerts.map((r) => r.toJsonMap()).toList()),
+      );
     } catch (e) {
       debugPrint('Error saving local SMS state: $e');
     }
+  }
+
+  void _recordRecentAlert(
+    String userId,
+    UnsettledSmsModel entry,
+    String status, {
+    DateTime? at,
+  }) {
+    final list = _recentAlertsByUser.putIfAbsent(userId, () => []);
+    list.removeWhere((r) => r.alert.id == entry.id);
+    list.insert(
+      0,
+      RecentAlertModel(
+        alert: entry,
+        status: status,
+        recordedAt: at ?? DateTime.now(),
+      ),
+    );
+    if (list.length > maxRecentAlerts) {
+      list.removeRange(maxRecentAlerts, list.length);
+    }
+  }
+
+  Future<void> _syncRecentAlertRemote(String userId, RecentAlertModel record) async {
+    if (userId.isEmpty || record.alert.id.isEmpty || Firebase.apps.isEmpty) {
+      return;
+    }
+    try {
+      final col = FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .collection('recent_alerts');
+      await col.doc(record.alert.id).set(record.toJsonMap());
+      final snap = await col.orderBy('recordedAtMs', descending: true).get();
+      if (snap.docs.length > maxRecentAlerts) {
+        for (final extra in snap.docs.skip(maxRecentAlerts)) {
+          await extra.reference.delete();
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Returns up to the last [maxRecentAlerts] (10) alerts for [userId].
+  List<RecentAlertModel> getRecentAlerts(String userId) {
+    _ensureUserLoaded(userId);
+    return List.unmodifiable(
+      (_recentAlertsByUser[userId] ?? const []).take(maxRecentAlerts),
+    );
+  }
+
+  /// Loads up to the last [maxRecentAlerts] (10) recent alerts from local
+  /// storage and Firestore, ensuring added, declined, and pending alerts persist.
+  Future<List<RecentAlertModel>> loadRecentAlertsOnce(String userId) async {
+    if (userId.isEmpty) return const [];
+    await initialize();
+    _ensureUserLoaded(userId);
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userId)
+            .collection('recent_alerts')
+            .orderBy('recordedAtMs', descending: true)
+            .limit(maxRecentAlerts)
+            .get()
+            .timeout(const Duration(seconds: 4));
+        final remote = snap.docs
+            .map((doc) => RecentAlertModel.fromJson(doc.data()))
+            .toList();
+        _recentAlertsByUser[userId] = _mergeRecentAlerts([
+          ...(_recentAlertsByUser[userId] ?? const []),
+          ...remote,
+        ]);
+        await _saveLocalState(userId);
+      } catch (_) {}
+    }
+
+    return getRecentAlerts(userId);
   }
 
   List<UnsettledSmsModel> getCachedUnsettled(String userId) {
@@ -252,6 +420,19 @@ class SmsService {
             }
           }
           _unsettledByUser[userId] = deduped;
+          final existingRecent = _recentAlertsByUser.putIfAbsent(userId, () => []);
+          for (final item in deduped) {
+            if (!existingRecent.any((r) => r.alert.id == item.id)) {
+              existingRecent.add(
+                RecentAlertModel(
+                  alert: item,
+                  status: 'pending',
+                  recordedAt: item.createdAt,
+                ),
+              );
+            }
+          }
+          _recentAlertsByUser[userId] = _mergeRecentAlerts(existingRecent);
           _saveLocalState(userId);
           return deduped;
         }).handleError((e) {
@@ -856,6 +1037,7 @@ class SmsService {
         );
         if (_entryRichnessScore(incomingModel) > _entryRichnessScore(existing)) {
           currentList[i] = incomingModel;
+          _recordRecentAlert(userId, incomingModel, 'pending', at: incomingModel.createdAt);
           _unsettledByUser[userId] = List.from(currentList);
           _unsettledStreamController.add(Map.from(_unsettledByUser));
           if (Firebase.apps.isNotEmpty) {
@@ -903,7 +1085,14 @@ class SmsService {
     final updated = [entry, ...currentList]..sort((a, b) => b.date.compareTo(a.date));
     _unsettledByUser[userId] = updated;
     recentSigs.add(candidateSig);
+    final entryRecord = RecentAlertModel(
+      alert: entry,
+      status: 'pending',
+      recordedAt: now,
+    );
+    _recordRecentAlert(userId, entry, 'pending', at: now);
     await _saveLocalState(userId);
+    await _syncRecentAlertRemote(userId, entryRecord);
     _unsettledStreamController.add(Map.from(_unsettledByUser));
 
     if (Firebase.apps.isNotEmpty) {
@@ -925,26 +1114,59 @@ class SmsService {
   Future<void> declineEntry({
     required String userId,
     required String entryId,
+    UnsettledSmsModel? entry,
   }) async {
-    await _removeAndMarkProcessed(userId: userId, entryId: entryId);
+    await _removeAndMarkProcessed(
+      userId: userId,
+      entryId: entryId,
+      recentStatus: 'declined',
+      fallbackEntry: entry,
+    );
   }
 
   Future<void> markSettled({
     required String userId,
     required String entryId,
+    UnsettledSmsModel? entry,
   }) async {
-    await _removeAndMarkProcessed(userId: userId, entryId: entryId);
+    await _removeAndMarkProcessed(
+      userId: userId,
+      entryId: entryId,
+      recentStatus: 'added',
+      fallbackEntry: entry,
+    );
   }
 
   Future<void> _removeAndMarkProcessed({
     required String userId,
     required String entryId,
+    required String recentStatus,
+    UnsettledSmsModel? fallbackEntry,
   }) async {
+    await initialize();
     _ensureUserLoaded(userId);
     final list = _unsettledByUser[userId] ?? [];
     final removed = list.where((e) => e.id == entryId).toList();
-    if (removed.isNotEmpty) {
-      final item = removed.first;
+    final UnsettledSmsModel? item = removed.isNotEmpty
+        ? removed.first
+        : (fallbackEntry ??
+            (_recentAlertsByUser[userId] ?? const [])
+                .cast<RecentAlertModel?>()
+                .firstWhere(
+                  (r) => r?.alert.id == entryId,
+                  orElse: () => null,
+                )
+                ?.alert);
+
+    RecentAlertModel? recorded;
+    if (item != null) {
+      final now = DateTime.now();
+      _recordRecentAlert(userId, item, recentStatus, at: now);
+      recorded = RecentAlertModel(
+        alert: item,
+        status: recentStatus,
+        recordedAt: now,
+      );
       final sigs = _recentSignaturesByUser.putIfAbsent(userId, () => []);
       if (!sigs.any((s) => s.id == item.id)) {
         sigs.add(
@@ -965,6 +1187,9 @@ class SmsService {
     _unsettledByUser[userId] = list.where((e) => e.id != entryId).toList();
     _processedIdsByUser.putIfAbsent(userId, () => <String>{}).add(entryId);
     await _saveLocalState(userId);
+    if (recorded != null) {
+      await _syncRecentAlertRemote(userId, recorded);
+    }
     _unsettledStreamController.add(Map.from(_unsettledByUser));
 
     if (Firebase.apps.isNotEmpty) {

@@ -7,6 +7,7 @@ import '../../services/udhaar_service.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/suggestion_field_wrapper.dart';
 import 'archived_udhaar_screen.dart';
+import 'recent_udhaar_transactions_sheet.dart';
 import 'udhaar_detail_screen.dart';
 
 class UdhaarScreen extends StatefulWidget {
@@ -440,6 +441,15 @@ class _UdhaarScreenState extends State<UdhaarScreen> {
       appBar: AppBar(
         title: const Text('Udhaar'),
         actions: [
+          IconButton(
+            key: const Key('udhaar_recent_tx_btn'),
+            tooltip: 'Recent Udhaar Transactions',
+            icon: const Icon(Icons.receipt_long_outlined, size: 22),
+            onPressed: () => showRecentUdhaarTransactionsSheet(
+              context: context,
+              userId: currentUser.id,
+            ),
+          ),
           StreamBuilder<List<UdhaarPersonModel>>(
             stream: UdhaarService.instance.streamPersons(currentUser.id),
             initialData: UdhaarService.instance.getCachedPersons(currentUser.id),

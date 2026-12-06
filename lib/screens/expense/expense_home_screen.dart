@@ -365,59 +365,61 @@ class _ExpenseHomeScreenState extends State<ExpenseHomeScreen> {
                     );
                   },
                 ),
-                const SizedBox(height: 20.0),
+                if (widget.group.supportsInvite) ...[
+                  const SizedBox(height: 20.0),
 
-                // Invite code box
-                Container(
-                  padding: const EdgeInsets.all(14.0),
-                  decoration: BoxDecoration(
-                    color: context.bgPage,
-                    borderRadius: BorderRadius.circular(4.0),
-                    border: Border.all(color: context.borderStrong),
+                  // Invite code box
+                  Container(
+                    padding: const EdgeInsets.all(14.0),
+                    decoration: BoxDecoration(
+                      color: context.bgPage,
+                      borderRadius: BorderRadius.circular(4.0),
+                      border: Border.all(color: context.borderStrong),
+                    ),
+                    child: Row(
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'INVITE CODE',
+                              style: TextStyle(
+                                fontSize: 11.0,
+                                fontWeight: FontWeight.w600,
+                                color: context.textMuted,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                            const SizedBox(height: 4.0),
+                            Text(
+                              widget.group.inviteCode,
+                              style: TextStyle(
+                                fontSize: 18.0,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 2.0,
+                                color: context.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Spacer(),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.copy, size: 16),
+                          label: const Text('Copy'),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: widget.group.inviteCode));
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Invite code "${widget.group.inviteCode}" copied!'),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'INVITE CODE',
-                            style: TextStyle(
-                              fontSize: 11.0,
-                              fontWeight: FontWeight.w600,
-                              color: context.textMuted,
-                              letterSpacing: 1.0,
-                            ),
-                          ),
-                          const SizedBox(height: 4.0),
-                          Text(
-                            widget.group.inviteCode,
-                            style: TextStyle(
-                              fontSize: 18.0,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 2.0,
-                              color: context.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const Spacer(),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.copy, size: 16),
-                        label: const Text('Copy'),
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: widget.group.inviteCode));
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Invite code "${widget.group.inviteCode}" copied!'),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
+                ],
                 const SizedBox(height: 24.0),
                 const Divider(),
                 const SizedBox(height: 8.0),
